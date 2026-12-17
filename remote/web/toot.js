@@ -20,20 +20,24 @@
     return x => { const y = g * x + a1 * y1 + a2 * y2; y2 = y1; y1 = y; return y; };
   }
 
-  function synth(power, voice) {
+  function synth(power, voice, force) {
     const R = Math.random;
-    const kinds = power < 0.35 ? ['squeak', 'classic', 'puff'] : power > 0.75 ? ['rumble', 'classic', 'wet', 'trumpet'] : ['classic', 'wet', 'squeak', 'trumpet'];
-    const kind = kinds[Math.floor(R() * kinds.length)];
-    const dur = Math.min(2.2, (kind === 'puff' ? 0.18 : kind === 'squeak' ? 0.25 : 0.3) + power * (kind === 'rumble' ? 1.4 : 0.9) + R() * 0.25);
+    const kinds = power < 0.35 ? ['squeak', 'classic', 'puff'] : power > 0.75 ? ['rumble', 'classic', 'wet', 'trumpet', 'brass'] : ['classic', 'wet', 'squeak', 'trumpet', 'brass'];
+    const kind = force || kinds[Math.floor(R() * kinds.length)];
+    const dur = kind === 'mega' ? 1.7 + R() * 0.4 : Math.min(2.2, (kind === 'puff' ? 0.18 : kind === 'squeak' ? 0.25 : 0.35) + power * (kind === 'rumble' || kind === 'brass' ? 1.5 : 1.0) + R() * 0.25);
     const n = Math.floor(dur * SR), out = new Float32Array(n);
     // base buzz rate: low rumbles to high squeaks, nudged per player so voices differ
-    const base = { rumble: 38 + R() * 22, classic: 70 + R() * 50, wet: 55 + R() * 35, squeak: 170 + R() * 120, trumpet: 85 + R() * 45, puff: 110 + R() * 60 }[kind] * (1 + (voice % 4) * 0.06);
+    // 'brass' and 'mega' are the long, buzzy, rippling cartoon kind: a steady low buzz full of harmonics
+    const base = { rumble: 38 + R() * 22, classic: 70 + R() * 50, wet: 55 + R() * 35, squeak: 170 + R() * 120, trumpet: 85 + R() * 45, puff: 110 + R() * 60,
+      brass: 95 + R() * 45, mega: 62 + R() * 18 }[kind] * (1 + (voice % 4) * 0.06);
+    // flutter: the flap rattling open and shut many times a second (the "brrrrap")
+    const flut = { rumble: 0.45, classic: 0.25, wet: 0.3, brass: 0.35, mega: 0.5, trumpet: 0.1 }[kind] || 0, ff = 18 + R() * 14;
     const f1 = resonator(140 + R() * 120, 90 + R() * 60), f2 = resonator(420 + R() * 380, 160 + R() * 140), f3 = resonator(1300 + R() * 900, 500);
     const nf = resonator(300 + R() * 500, 600);
     const wob = [R() * 6, 3 + R() * 6, 9 + R() * 14], wobA = [0.12 + R() * 0.12, 0.06 + R() * 0.08, 0.03 + R() * 0.05], ph = [R() * 6, R() * 6, R() * 6];
     // stutters: short gaps where the flap closes (lots for wet ones)
     const gaps = [];
-    const gapCount = kind === 'wet' ? 3 + Math.floor(R() * 5) : kind === 'puff' ? 0 : Math.floor(R() * 3);
+    const gapCount = kind === 'wet' ? 3 + Math.floor(R() * 5) : kind === 'puff' || kind === 'mega' ? 0 : Math.floor(R() * 3);
     for (let i = 0; i < gapCount; i++) { const s = (0.15 + R() * 0.75) * n; gaps.push([s, s + (0.012 + R() * 0.035) * SR]); }
     const breath = kind === 'puff' ? 0.9 : kind === 'wet' ? 0.35 : 0.12;
     let phase = 0, brown = 0, period = 0, pulse = 0;
@@ -48,10 +52,16 @@
       const ex = pulse; pulse *= 0.72;
       brown = brown * 0.985 + (R() * 2 - 1) * 0.15;
       const noise = nf(brown) * breath * (kind === 'wet' ? (0.5 + 0.5 * Math.sin(t * 60 + R())) : 1);
-      let s = f1(ex) * 1.0 + f2(ex) * 0.55 + f3(ex) * 0.12 + noise * 2.2;
+      let s = f1(ex) * 1.0 + f2(ex) * (kind === 'brass' || kind === 'mega' ? 0.9 : 0.55) + f3(ex) * (kind === 'brass' || kind === 'mega' ? 0.3 : 0.12) + noise * 2.2;
+      if (kind === 'mega' && t < 0.16) {
+        // the opening POP: a low thump and a burst of air
+        const e = Math.exp(-t * 28);
+        s += Math.sin(2 * Math.PI * (48 + 40 * e) * t) * e * 3 + (R() * 2 - 1) * e * 1.6;
+      }
       // envelope: quick start, wobbly sustain, tail-off; wet ones end in a sputter
       let env = Math.min(1, t / 0.012) * (k < 0.85 ? 1 : (1 - k) / 0.15) * (0.75 + 0.25 * Math.sin(2 * Math.PI * (2 + wob[0]) * t));
-      if (kind === 'wet' && k > 0.7 && Math.sin(t * 2 * Math.PI * (35 + R() * 4)) < -0.2) env *= 0.15;
+      env *= 1 - flut * (0.5 + 0.5 * Math.sin(2 * Math.PI * ff * (1 - 0.3 * k) * t));
+      if ((kind === 'wet' || kind === 'mega') && k > 0.75 && Math.sin(t * 2 * Math.PI * (35 + R() * 4)) < -0.2) env *= 0.15;
       for (const [a, b] of gaps) if (i > a && i < b) env *= 0.05;
       out[i] = s * env;
     }
@@ -64,13 +74,15 @@
   }
 
   window.Toot = {
-    play(power, voice) {
+    // the MEGA TOOT: a pop, then a long rippling blast that sputters out
+    mega(voice) { return this.play(1, voice, 'mega'); },
+    play(power, voice, force) {
       try {
-        const a = context(), s = synth(Math.max(0, Math.min(1, power)), voice || 0);
+        const a = context(), s = synth(Math.max(0, Math.min(1, power)), voice || 0, force);
         const buf = a.createBuffer(1, s.data.length, SR);
         buf.getChannelData(0).set(s.data);
         const src = a.createBufferSource(), gain = a.createGain();
-        src.buffer = buf; src.playbackRate.value = 0.92 + Math.random() * 0.16; gain.gain.value = 0.9;
+        src.buffer = buf; src.playbackRate.value = force ? 1 : 0.92 + Math.random() * 0.16; gain.gain.value = force ? 1 : 0.9;
         src.connect(gain); gain.connect(a.destination); src.start();
         return s.kind;
       } catch (e) { return null; }   // no audio on this device

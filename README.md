@@ -140,9 +140,12 @@ Two party games, with everyone's phone as the controller. Players need nothing i
   for a few seconds. Two or more players race in split screen on the TV. Phones show the controls (steer, gas, brake,
   punch, kick, optional auto-accelerate) plus your place, lap, speed and health. Points go by finishing place, plus 10
   per knockout. Choose laps and how many computer rivals in the Games tab; **End race** stops early.
-- **Toot Boat** (1–4 players, co-op): everyone shares one boat on a winding river and pushes it by tooting from
-  their seat. Toot together and the boat goes straight; toot alone and it turns. Hold your phone's button to charge a
-  bigger toot, grab beans to refill gas and stars for points, and dodge rocks, drifting logs and whirlpools. A solo
+- **Toot Boat** (1–4 players, co-op): everyone sits around the rim of one round inflatable raft on a winding river
+  and pushes it by tooting big green gas clouds. Toot together and the raft goes straight; toot alone and it turns.
+  Toots a moment apart get an **IN SYNC** boost. Hold your phone's button a full second (it glows **MEGA!**) for a
+  **MEGA TOOT**: a gas shockwave, screen shake and a big dash forward that costs half a tank. Grab beans to refill gas
+  and stars for points, and dodge rocks, drifting logs, whirlpools, bouncy mushroom bumpers, swinging spiked bars and
+  the spiky rails along the banks. A solo
   player gets both seats (left and right buttons). The whole crew shares one score from speed and stars. Toot sounds
   play on the TV and on each phone. An original game inspired by co-op "steer it together" party games.
   **Playing alone:** join on your own phone (you get LEFT and RIGHT toots), and/or add 1–3 **computer crewmates**
