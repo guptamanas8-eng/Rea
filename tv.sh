@@ -255,6 +255,44 @@ cmd_backup() {
   ok "undo commands written to $UNDO_SH"
 }
 
+# --------------------------------------------------------- disable / enable one app
+# disable <pkg>...: switch off apps you chose yourself (pre-installed streaming apps and the like).
+# Recorded like apply, so status shows them and undo turns them back on.
+cmd_disable() {
+  [ $# -gt 0 ] || die "usage: ./tv.sh disable <package> [package...]"
+  need_device
+  [ -d "$ORIGINAL" ] || die "Save the current state first: ./tv.sh backup"
+  local pkg out
+  for pkg in "$@"; do
+    if printf '%s' "$pkg" | grep -Eiq "$PROTECTED_RE"; then warn "$pkg looks like a system part this tool never touches; skipped"; continue; fi
+    ash pm list packages "$pkg" | grep -qx "package:$pkg" || { warn "$pkg is not installed; skipped"; continue; }
+    out=$(ash pm disable-user --user 0 "$pkg" 2>&1)
+    if printf '%s' "$out" | grep -q 'new state: disabled'; then
+      grep -qx "shell pm enable --user 0 $pkg" "$CHANGES" 2>/dev/null || printf 'shell pm enable --user 0 %s\n' "$pkg" >> "$CHANGES"
+      ok "disabled $pkg"
+    else
+      warn "$pkg not changed: $out"
+    fi
+  done
+  write_undo
+}
+
+# enable <pkg>...: turn one app back on without undoing everything else
+cmd_enable() {
+  [ $# -gt 0 ] || die "usage: ./tv.sh enable <package> [package...]"
+  need_device
+  local pkg
+  for pkg in "$@"; do
+    if ash pm enable --user 0 "$pkg" 2>&1 | grep -q 'new state: enabled'; then
+      [ -f "$CHANGES" ] && { grep -vx "shell pm enable --user 0 $pkg" "$CHANGES" > "$CHANGES.tmp"; mv "$CHANGES.tmp" "$CHANGES"; }
+      ok "enabled $pkg"
+    else
+      warn "$pkg could not be enabled (is the name right?)"
+    fi
+  done
+  write_undo
+}
+
 # ----------------------------------------------------------------------- scan
 classify() {  # classify <pkg> -> "category<TAB>reason", or nothing to leave it alone
   local p=$1 kw
@@ -263,7 +301,10 @@ classify() {  # classify <pkg> -> "category<TAB>reason", or nothing to leave it 
     com.google.android.tvrecommendations) printf 'recommendation\tGoogle TV recommendations service\n'; return;;
     com.google.android.leanbacklauncher.recommendations) printf 'recommendation\trecommendation rows feed (separate from the launcher itself)\n'; return;;
     com.android.retaildemo) printf 'demo\tAndroid retail demo mode\n'; return;;
-    android.autoinstalls.config.google.gtvpai) printf 'ad\tPlay Auto Installs config: pushes promoted partner apps onto the TV\n'; return;;
+    android.autoinstalls.config.*) printf 'ad\tPlay Auto Installs config: pushes promoted partner apps onto the TV\n'; return;;
+    tv.anoki.acr.*|*.acr|*.acr.*|*samba*acr*|com.alphonso.*) printf 'ad\tACR: recognises what is on screen to profile viewing for ads\n'; return;;
+    com.android.printspooler) printf 'unused\tprinting service, not used on a TV\n'; return;;
+    com.google.android.syncadapters.calendar) printf 'unused\tcalendar sync, not used on a TV\n'; return;;
     com.tcl.esticker) printf 'demo\tTCL E-Sticker: shop-display feature stickers\n'; return;;
     com.tcl.waterfall.overseas) printf 'recommendation\tTCL content recommendation feed\n'; return;;
   esac
@@ -693,6 +734,8 @@ Cleanup (reversible)
   scan                            propose what to disable; nothing changes
   apply                           do the reviewed proposal (asks you to type APPLY)
   pkg-info [package...]           version, system/user, installer, install date
+  disable <package...>            switch off apps you choose (recorded; undo turns them back on)
+  enable <package...>             turn one switched-off app back on
   status                          what tv.sh has changed
   undo                            put everything back (or run state/undo.sh)
 
@@ -724,6 +767,8 @@ case $cmd in
   scan) cmd_scan;;
   apply) cmd_apply;;
   pkg-info) cmd_pkg_info "$@";;
+  disable) cmd_disable "$@";;
+  enable) cmd_enable "$@";;
   status) cmd_status;;
   undo) cmd_undo;;
   install-app) cmd_install_app "$@";;
