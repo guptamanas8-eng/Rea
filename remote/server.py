@@ -46,6 +46,8 @@ FRIENDLY = {
     BOARD_PKG: "Sketch Board", "com.phlox.tvwebbrowser": "TV Bro",
     "com.android.vending": "Play Store", "com.android.tv.settings": "Settings",
     "com.google.android.apps.tv.launcherx": "Home", "com.tcl.tv": "Live TV",
+    "com.google.android.tvlauncher": "Home", "com.haier.launcher.haiermatrix": "Haier Home",
+    "com.mediatek.wwtv.tvcenter": "Live TV",
 }
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 PKG_RE = re.compile(r"^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$")
@@ -158,6 +160,20 @@ def tv_apps():
     apps = [{"pkg": p, "name": app_name(p), "kind": "tv" if p in tv else "phone"}
             for p in tv | phone if PKG_RE.match(p)]
     return sorted(apps, key=lambda a: (a["kind"] != "tv", a["pkg"] not in FRIENDLY, a["name"].lower()))
+
+
+_home = None
+
+
+def home_pkg():
+    """The TV's home-screen app, whatever the brand (Google TV, stock Android TV, Haier...)."""
+    global _home
+    if not _home:   # cached once found; retried while the TV is off or unreachable
+        _, out = shell("cmd package resolve-activity --brief -a android.intent.action.MAIN "
+                       "-c android.intent.category.HOME")
+        line = out.strip().splitlines()[-1] if out.strip() else ""
+        _home = line.split("/")[0].strip() if "/" in line else None
+    return _home
 
 
 def current_app():
@@ -452,7 +468,7 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": rc == 0, "out": out}
         if path == "/api/close":
             pkg = current_app()
-            if not pkg or pkg in NO_CLOSE:
+            if not pkg or pkg in NO_CLOSE or pkg == home_pkg() or "launcher" in pkg:
                 return {"ok": False, "out": "No app is open (the home screen can't be closed)."}
             rc, out = shell(f"am force-stop {pkg}")
             return {"ok": rc == 0, "out": f"Closed {app_name(pkg)}"}
