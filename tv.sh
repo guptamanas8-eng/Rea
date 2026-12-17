@@ -6,10 +6,9 @@ set -u
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 STATE="${TVCTL_STATE:-$SCRIPT_DIR/state}"
 LOG="$STATE/commands.log"          # read by ./tv.sh monitor
-ORIGINAL="$STATE/original"         # first backup, never overwritten
-CHANGES="$STATE/changes.txt"       # one undo action per line, in the order applied
-UNDO_SH="$STATE/undo.sh"
-PROPOSAL="$STATE/proposal.tsv"
+# Each TV keeps its own backups and undo list in $STATE/tvs/<model>-<android id>; use_tv_dir sets these
+# once a TV is connected, so a second TV never reuses (or overwrites) the first one's original state.
+TVSTATE=""; ORIGINAL=""; CHANGES=""; UNDO_SH=""; PROPOSAL=""
 YT=com.google.android.youtube.tv
 STEP_DELAY="${STEP_DELAY:-1.5}"    # pause after each key press so you can follow on the TV
 GITHUB_API="${GITHUB_API:-https://api.github.com}"
@@ -105,6 +104,37 @@ need_device() {
     st=$("$ADB" -s "$SERIAL" get-state 2>&1)
   fi
   [ "$st" = device ] || die "TV $SERIAL is not reachable ($st). Is it on, and is debugging still enabled? Try: ./tv.sh connect <tv-ip>"
+  use_tv_dir
+}
+
+# use_tv_dir: pick this TV's state folder. The id is model + Android ID, because cheap TVs often
+# share a placeholder serial number. Files from before per-TV folders existed (directly in $STATE)
+# are moved into the folder of the TV they were taken from, matched by Android ID.
+use_tv_dir() {
+  local aid model id old
+  aid=$(ash settings get secure android_id | tr -cd 'A-Za-z0-9')
+  model=$(ash getprop ro.product.model | tr -c 'A-Za-z0-9\n' '_' | tr -s '_' | sed 's/^_//; s/_$//')
+  [ -n "$aid" ] && [ "$aid" != null ] || aid=$(printf '%s' "$SERIAL" | tr -c 'A-Za-z0-9' '_')
+  id="${model:-tv}-$aid"
+  TVSTATE="$STATE/tvs/$id"
+  ORIGINAL="$TVSTATE/original"         # first backup, never overwritten
+  CHANGES="$TVSTATE/changes.txt"       # one undo action per line, in the order applied
+  UNDO_SH="$TVSTATE/undo.sh"
+  PROPOSAL="$TVSTATE/proposal.tsv"
+  mkdir -p "$TVSTATE"
+  if [ -d "$STATE/original" ] && [ ! -d "$ORIGINAL" ]; then
+    old=$(awk -F= '$1=="android_id" {print $2}' "$STATE/original/settings_secure.txt" 2>/dev/null | tr -cd 'A-Za-z0-9')
+    # older backups without an Android ID: fall back to the model name
+    [ -n "$old" ] || { old=$(sed -n 's/^\[ro.product.model\]: \[\(.*\)\]$/\1/p' "$STATE/original/getprop.txt" 2>/dev/null | tr -c 'A-Za-z0-9\n' '_' | tr -s '_' | sed 's/^_//; s/_$//'); [ "$old" = "$model" ] && old=$aid; }
+    if [ -n "$old" ] && [ "$old" = "$aid" ]; then
+      mv "$STATE/original" "$ORIGINAL"
+      for f in "$STATE"/backup-* "$STATE"/changes.txt* "$STATE/undo.sh" "$STATE/proposal.tsv" "$STATE/kept.txt"; do
+        [ -e "$f" ] && mv "$f" "$TVSTATE/"
+      done
+      ok "moved this TV's earlier backups and undo list into $TVSTATE"
+    fi
+  fi
+  printf '%s\n' "$TVSTATE" > "$STATE/current_tv"
 }
 
 # ---------------------------------------------------------------- install-adb
@@ -195,7 +225,7 @@ cmd_info() {
 cmd_backup() {
   need_device
   local b
-  b="$STATE/backup-$(date +%Y%m%d-%H%M%S)"
+  b="$TVSTATE/backup-$(date +%Y%m%d-%H%M%S)"
   mkdir -p "$b"
   step "Saving package list and settings to $b"
   ash pm list packages -f -u > "$b/packages_all.txt"
@@ -254,14 +284,14 @@ cmd_scan() {
   local all p cls path n=0 kept=0
   all=$(ash pm list packages -f -u)
   : > "$PROPOSAL.tmp"
-  : > "$STATE/kept.txt"
+  : > "$TVSTATE/kept.txt"
   for p in $(ash pm list packages -e | sed 's/^package://' | sort); do
     cls=$(classify "$p")
     path=$(printf '%s\n' "$all" | grep "=$p\$" | head -1 | sed 's/^package://; s/=[^=]*$//')
     if [ -n "$cls" ]; then
       printf '%s\t%s\t%s\t%s\n' "$p" "$cls" "${path:-?}" "$(pkg_info "$p")" >> "$PROPOSAL.tmp"; n=$((n+1))
     else
-      printf '%s\t%s\n' "$p" "${path:-?}" >> "$STATE/kept.txt"; kept=$((kept+1))
+      printf '%s\t%s\n' "$p" "${path:-?}" >> "$TVSTATE/kept.txt"; kept=$((kept+1))
     fi
   done
   {
@@ -277,7 +307,7 @@ cmd_scan() {
     printf '  %-40s %-22s -> %s\n' "$ns $key" "$(ash settings get "$ns" "$key")" "$val"
   done
   say ""
-  say "Everything else ($kept packages, including anything unrecognized) stays untouched; see $STATE/kept.txt."
+  say "Everything else ($kept packages, including anything unrecognized) stays untouched; see $TVSTATE/kept.txt."
   say "Details on any of them: ./tv.sh pkg-info <package>  (no package: all of kept.txt, slow)"
   say "Review $PROPOSAL, delete any line you want to keep, then run: ./tv.sh apply"
 }
@@ -631,8 +661,8 @@ cmd_pkg_info() {
   need_device
   local p
   if [ $# -eq 0 ]; then
-    [ -f "$STATE/kept.txt" ] || die "usage: ./tv.sh pkg-info <package>... (or run scan first)"
-    set -- $(cut -f1 "$STATE/kept.txt")
+    [ -f "$TVSTATE/kept.txt" ] || die "usage: ./tv.sh pkg-info <package>... (or run scan first)"
+    set -- $(cut -f1 "$TVSTATE/kept.txt")
   fi
   for p in "$@"; do printf '%-55s %s\n' "$p" "$(pkg_info "$p")"; done
 }

@@ -19,6 +19,11 @@ From the Settings → About photo:
 
 It runs Android TV, so ADB works and everything below applies.
 
+**More than one TV?** Each TV keeps its own backups and undo list in `state/tvs/<model>-<android id>/`, chosen
+automatically when you connect, so `backup`, `scan`, `apply` and `undo` always act on the TV you're connected to.
+Switch TVs with `./tv.sh connect <other-tv-ip>`. Backups made before this change move into their TV's folder the
+next time that TV is connected.
+
 ## 1. On the TV, with the remote
 
 1. **Turn on Developer options:** press **Settings** (gear) → **Device Preferences** → **About**,
