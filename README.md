@@ -178,7 +178,7 @@ Party games, with everyone's phone as the controller. Players need nothing insta
     QR code points to `https://<phone-ip>:8766/play`. It uses a certificate the remote makes itself, so each phone
     sees a warning once: on Android tap **Advanced → Proceed**, on iPhone tap **Show Details → visit this website**.
     `tv.sh remote` installs `openssl` in Termux for this the first time.
-  - Works on Android Chrome and iPhone Safari. Play in good light, with whole bodies in view, up to about 8 metres.
+  - Works on Android Chrome and iPhone Safari. Play in good light, with players clearly in view (not too far away).
     The TV's bonus target is read with js-aruco2 (MIT, bundled in `remote/web/vendor/`).
 - **Your own content:** add family words, or questions as `Question | right answer | wrong | wrong | wrong`, one
   per line. They're used first, topped up from the built-in lists in `remote/games_data.py`.
