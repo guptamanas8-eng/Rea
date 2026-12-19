@@ -52,6 +52,10 @@
 <script src="/race.js"></script>
 <script src="/toot.js"></script>
 <script src="/tug.js"></script>
+<script src="/vendor/cv.js"></script>
+<script src="/vendor/aruco.js"></script>
+<script src="/tag_fx.js"></script>
+<script src="/tag_tv.js"></script>
 <script src="/boat.js"></script>
 <script type="module" src="/boat3d.js"></script>
 </head>
@@ -60,8 +64,8 @@
 <script>
 const OPT_COLORS = ['#e53935', '#1e88e5', '#f9a825', '#43a047'];
 let view = null, strokes = [], cv = null, ctx = null, layoutKey = '', raceId = null, boatId = null;
-const TITLES = { draw: '✏️ Draw & Guess', quiz: '⚡ Quiz Buzzer', race: '🏍️ Highway Brawl', boat: '💨 Toot Boat', tug: '🪢 Tug of War' };
-let tugOn = false;
+const TITLES = { draw: '✏️ Draw & Guess', quiz: '⚡ Quiz Buzzer', race: '🏍️ Highway Brawl', boat: '💨 Toot Boat', tug: '🪢 Tug of War', tag: '🎯 Neon Tag' };
+let tugOn = false, tagOn = false;
 function postJson(path, body) { return fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => {}); }
 
 function h(tag, attrs, ...kids) {
@@ -109,6 +113,13 @@ function render(v) {
     return;
   }
   if (tugOn) { Tug.stop(); tugOn = false; }
+  // Neon Tag: lobby, match and podium on one canvas
+  if (v.mode === 'tag' && v.tag && ['lobby', 'tag', 'over'].includes(v.phase)) {
+    if (!tagOn) { const c = h('canvas', { id: 'race' }); app.replaceChildren(c); TagTV.start(c); tagOn = true; }
+    TagTV.view(v);
+    return;
+  }
+  if (tagOn) { TagTV.stop(); tagOn = false; }
   if (v.mode === 'boat' && v.phase === 'boat' && v.boat) {
     if (boatId === v.boat.id) return;
     boatId = v.boat.id;
@@ -216,6 +227,7 @@ function onEvent(ev) {
   else if (ev.type === 'race_action') { if (raceId) Race.action(ev.id, ev.action); }
   else if (ev.type === 'boat_toot') { if (boatId) Boat.toot(ev.id, ev.seat, ev.power); }
   else if (ev.type === 'tug') { if (tugOn) Tug.event(ev); }
+  else if (ev.type === 'tag_hit' || ev.type === 'tag_fx') { if (tagOn) TagTV.event(ev); }
   else if (ev.type === 'strokes') { strokes = ev.strokes; redraw(); }
   else if (ev.type === 'points') {
     let s = strokes.find(x => x.id === ev.id);

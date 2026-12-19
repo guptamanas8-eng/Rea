@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neon Tag – player tags</title>
+<style>
+  body { margin:0; font-family:system-ui, sans-serif; background:#0d1117; color:#e6edf3; }
+  .bar { padding:16px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  .bar h1 { font-size:20px; margin:0 12px 0 0; }
+  .bar p { margin:0; color:#9aa5b5; font-size:14px; flex-basis:100%; }
+  button { font:inherit; font-weight:700; padding:10px 16px; border-radius:10px; border:0; background:#00e5ff; color:#001018; }
+  .sheet { display:flex; flex-wrap:wrap; gap:16px; padding:16px; justify-content:center; }
+  .card { background:#fff; color:#111; width:min(92vw, 420px); border-radius:14px; padding:16px; box-sizing:border-box; text-align:center; border:10px solid var(--c); }
+  .card .name { font-size:28px; font-weight:900; margin-bottom:6px; }
+  .card .m { width:100%; aspect-ratio:1; }
+  .card .m svg { width:100%; height:100%; display:block; }
+  .card .tip { font-size:12px; color:#555; margin-top:6px; }
+  @media print {
+    body { background:#fff; } .bar { display:none; }
+    .sheet { padding:0; gap:0; display:block; }
+    .card { width:14cm; margin:0.6cm auto; page-break-inside:avoid; break-inside:avoid; border-width:6mm; }
+    .card:nth-child(2n) { page-break-after:always; break-after:page; }
+  }
+</style>
+<script src="/vendor/cv.js"></script>
+<script src="/vendor/aruco.js"></script>
+<script src="/tag_fx.js"></script>
+</head>
+<body>
+<div class="bar"><h1>Neon Tag – player tags</h1><button onclick="print()">Print</button>
+  <p>Print one tag per player (two fit on an A4 page) and pin or tape it flat on the chest. Bigger tags work from further away.
+  No printer? Open <b>Show my tag</b> on a spare phone or tablet and wear that with its brightness up.</p></div>
+<div class="sheet" id="sheet"></div>
+<script>
+const q = new URLSearchParams(location.search);
+function card(c) {
+  const d = document.createElement('div'); d.className = 'card'; d.style.setProperty('--c', c.color || '#222');
+  d.innerHTML = `<div class="name"></div><div class="m">${TagFX.markerSVG(c.tag)}</div><div class="tip">Neon Tag · tag ${c.tag} · keep flat and uncovered</div>`;
+  d.querySelector('.name').textContent = c.name || 'Player ' + c.tag;
+  return d;
+}
+fetch('/api/game/tags').then(r => r.json()).catch(() => ({ cards: [] })).then(j => {
+  let cards = j.cards || [];
+  if (q.get('tag')) cards = cards.filter(c => String(c.tag) === q.get('tag'));
+  if (!cards.length) cards = Array.from({ length: 10 }, (_, i) => ({ tag: i + 1 }));   // nobody joined yet: blank tags 1–10
+  document.getElementById('sheet').replaceChildren(...cards.map(card));
+});
+</script>
+</body>
+</html>

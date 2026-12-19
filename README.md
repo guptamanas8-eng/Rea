@@ -122,7 +122,7 @@ public key whose only job is letting new builds install over old ones. Uninstall
 
 ## 6. Family games on the TV
 
-Two party games, with everyone's phone as the controller. Players need nothing installed, only the same Wi-Fi.
+Party games, with everyone's phone as the controller. Players need nothing installed, only the same Wi-Fi.
 
 1. On the phone running `bash tv.sh remote`, open the **Games** tab, pick **Draw & Guess** or **Quiz Buzzer**, then
    **Open on TV**.
@@ -160,6 +160,22 @@ Two party games, with everyone's phone as the controller. Players need nothing i
   and the match goes to the first team to win 1, 2 or 3 rounds. Every tap by a teammate buzzes your phone and pulses
   your button, so you feel your team pulling together. "Even out smaller teams" (on by default) makes a lone player's
   taps count as much as a bigger team's; taps are capped at a human rate, so auto-clickers don't win.
+- **Neon Tag** (1–10 players): an original camera laser-tag game. Each player wears a printed tag (a square
+  black-and-white code). Phones become blasters: the camera view fills the screen with a crosshair, and you aim at
+  someone's tag and tap to fire. Every hit takes 25 health; at zero you're tagged out for 6 seconds, then come back
+  with 2 seconds of protection. 10 shots, then RELOAD. The TV shows the scoreboard, hit feed and countdown, and now
+  and then a **bonus target** appears on the TV itself: shoot it first for extra points, a shield or double damage.
+  Modes: **free-for-all**, **teams** (red vs blue, no friendly fire) and **survival** (limited lives). Pick the mode,
+  minutes and lives in the Games tab. Points: 10 per hit, 50 per tag-out.
+  - **Print the tags:** the Games tab links to `/tags` (two per A4 page, one per player, numbered). Pin it to your
+    chest or back. No printer? A player can tap **Show full screen** in the lobby and wear the phone's screen, or
+    show it on a tablet.
+  - **Secure link:** phone browsers only allow the camera on a secure (https) page, so while Neon Tag is open the
+    QR code points to `https://<phone-ip>:8766/play`. It uses a certificate the remote makes itself, so each phone
+    sees a warning once: on Android tap **Advanced → Proceed**, on iPhone tap **Show Details → visit this website**.
+    `tv.sh remote` installs `openssl` in Termux for this the first time.
+  - Works on Android Chrome and iPhone Safari. Play in good light, with tags at least about the size of an A5 page,
+    from up to about 5–6 metres. Marker detection uses js-aruco2 (MIT, bundled in `remote/web/vendor/`).
 - **Your own content:** add family words, or questions as `Question | right answer | wrong | wrong | wrong`, one
   per line. They're used first, topped up from the built-in lists in `remote/games_data.py`.
 - Other phones can only join and play. They can't press TV keys, open apps or control the game.

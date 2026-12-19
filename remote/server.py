@@ -13,6 +13,7 @@ import re
 import shlex
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -25,6 +26,7 @@ from games import Games
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.environ.get("TVCTL_STATE", os.path.join(os.path.dirname(HERE), "state"))
+TLS_DIR = os.path.join(STATE, "tls")
 PORT = int(os.environ.get("TVREMOTE_PORT", "8765"))
 LOG = os.path.join(STATE, "commands.log")  # same log ./tv.sh monitor follows
 SKETCH_FILE = os.path.join(STATE, "sketch.json")
@@ -316,16 +318,68 @@ GAMES = Games()
 # what phones other than this one may POST: joining and playing, never TV control
 PLAYER_POSTS = {"/api/game/join", "/api/game/leave", "/api/game/guess", "/api/game/answer",
                 "/api/game/draw", "/api/game/draw/edit", "/api/game/race/input", "/api/game/race/action", "/api/game/boat/toot",
-                "/api/game/tug/tap", "/api/game/tug/team", "/api/game/tug/rename"}
+                "/api/game/tug/tap", "/api/game/tug/team", "/api/game/tug/rename", "/api/game/tag/shot"}
 # what only the TV (or this phone) may POST: the race engine runs on the TV and reports back
 TV_POSTS = {"/api/game/race/hud", "/api/game/race/result", "/api/game/boat/hud", "/api/game/boat/result"}
 
 
+TLS_PORT = int(os.environ.get("TVREMOTE_TLS_PORT", str(PORT + 1)))
+TLS_ON = False
+
+
 def join_url():
+    # Neon Tag uses the phone camera, which browsers only allow on a secure (https) page
     try:
-        return f"http://{local_ip()}:{PORT}/play"
+        ip = local_ip()
     except OSError:
         return None
+    if GAMES.mode == "tag" and TLS_ON:
+        return f"https://{ip}:{TLS_PORT}/play"
+    return f"http://{ip}:{PORT}/play"
+
+
+def ensure_cert(ip):
+    """A self-signed certificate for this phone's address, made with openssl. Returns (cert, key) or None."""
+    cert, key, made_for = (os.path.join(TLS_DIR, n) for n in ("cert.pem", "key.pem", "ip.txt"))
+    try:
+        with open(made_for) as f:
+            if f.read().strip() == ip and os.path.exists(cert) and os.path.exists(key):
+                return cert, key
+    except OSError:
+        pass
+    if not shutil.which("openssl"):
+        return None
+    os.makedirs(TLS_DIR, exist_ok=True)
+    rc = subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-sha256", "-days", "825",
+                         "-keyout", key, "-out", cert, "-subj", "/CN=TV Games (this phone)",
+                         "-addext", f"subjectAltName=IP:{ip},IP:127.0.0.1,DNS:localhost",
+                         "-addext", "extendedKeyUsage=serverAuth"],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=60)
+    if rc.returncode != 0:
+        sys.stderr.write("Could not make a certificate: " + rc.stderr.decode(errors="replace")[-300:] + "\n")
+        return None
+    with open(made_for, "w") as f:
+        f.write(ip)
+    return cert, key
+
+
+def start_tls(ip):
+    """Serve the same pages on https too (handshakes happen in each request's own thread)."""
+    global TLS_ON
+    pair = ensure_cert(ip)
+    if not pair:
+        return False
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(*pair)
+    class QuietTLSServer(ThreadingHTTPServer):
+        def handle_error(self, request, client_address):
+            pass   # a browser that hasn't accepted the certificate yet just drops the connection
+    srv = QuietTLSServer(("0.0.0.0", TLS_PORT), Handler)
+    srv.daemon_threads = True
+    srv.socket = ctx.wrap_socket(srv.socket, server_side=True, do_handshake_on_connect=False)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    TLS_ON = True
+    return True
 
 
 def show_on_tv(view=None):
@@ -380,7 +434,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.page("game_tv.html" if query.get("view") == ["game"] else "board.html")
         if path == "/play":
             return self.page("play.html")
-        if path in ("/race.js", "/boat.js", "/boat3d.js", "/toot.js", "/tug.js", "/vendor/three.module.min.js"):
+        if path == "/tags":
+            return self.page("tags.html")
+        if path == "/api/game/tags":
+            return self.send(200, {"cards": GAMES.tag_cards()})
+        if path in ("/race.js", "/boat.js", "/boat3d.js", "/toot.js", "/tug.js", "/vendor/three.module.min.js",
+                    "/tag_play.js", "/tag_tv.js", "/tag_fx.js", "/vendor/cv.js", "/vendor/aruco.js"):
             with open(os.path.join(HERE, "web", path[1:]), "rb") as f:
                 return self.send(200, f.read(), "text/javascript")
         if path == "/api/game/events":
@@ -536,6 +595,9 @@ class Handler(BaseHTTPRequestHandler):
             if not t and not self.is_local():
                 raise PermissionError("Join the game first")
             return GAMES.tug_rename(b.get("team"), b.get("name", ""), t or None)
+        if action == "tag/shot":
+            m = b.get("marker")
+            return GAMES.tag_shot(t, None if m is None else int(m))
         if action == "boat/toot":
             return GAMES.boat_toot(t, b.get("seat", -1), b.get("power", 0.5))
         if action == "boat/hud":
@@ -617,11 +679,18 @@ def main():
         ip = local_ip()
     except OSError:
         ip = "<this-device-ip>"
+    try:
+        tls = ip[0].isdigit() and start_tls(ip)
+    except (OSError, ssl.SSLError) as e:
+        sys.stderr.write(f"Secure page not available: {e}\n")
+        tls = False
     print(f"TV remote for {SERIAL}" + ("" if adb("get-state")[0] == 0 else
           "  (TV not reachable right now; the remote reconnects when it's back)"))
     print(f"  remote and sketch pad: http://127.0.0.1:{PORT}  (open in this phone's browser)")
     print(f"  board for the TV:      http://{ip}:{PORT}/board")
     print(f"  games: players join at http://{ip}:{PORT}/play")
+    print(f"  Neon Tag (camera): https://{ip}:{TLS_PORT}/play" if tls else
+          "  Neon Tag needs openssl for its secure page. In Termux: pkg install openssl-tool")
     print("  Ctrl-C to stop")
     try:
         srv.serve_forever()

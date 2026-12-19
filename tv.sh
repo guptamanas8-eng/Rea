@@ -693,6 +693,11 @@ cmd_remote() {
   [ -n "$ADB" ] || die "adb not found. In Termux: pkg install android-tools"
   [ -n "${TV:-$(cat "$STATE/device" 2>/dev/null)}" ] || die "No TV yet. Run: bash tv.sh connect <tv-ip>"
   command -v python3 >/dev/null || die "python3 is missing. In Termux: pkg install python"
+  # Neon Tag needs a secure page for the camera, and that needs openssl to make a certificate
+  if ! command -v openssl >/dev/null && command -v pkg >/dev/null; then
+    say "Installing openssl (for Neon Tag's secure page)..."
+    pkg install -y openssl-tool >/dev/null 2>&1 || pkg install -y openssl >/dev/null 2>&1 || true
+  fi
   # keep Android from pausing Termux while you're in the browser
   command -v termux-wake-lock >/dev/null && termux-wake-lock
   exec python3 "$SCRIPT_DIR/remote/server.py"

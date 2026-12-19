@@ -1,4 +1,4 @@
-"""Draw & Guess, Quiz buzzer, Highway Brawl, Toot Boat and Tug of War: the TV shows the game, phones on the same Wi-Fi are the controllers.
+"""Draw & Guess, Quiz buzzer, Highway Brawl, Toot Boat, Tug of War and Neon Tag: the TV shows the game, phones on the same Wi-Fi are the controllers.
 
 One game at a time. The host (the phone running server.py) picks the game and
 starts it from the remote's Games tab; players join from /play with a name and
@@ -21,6 +21,12 @@ REVEAL_SECONDS = 6
 TUG_TEAM_MAX = 3
 TUG_PULL = 0.022          # rope travel per (balanced) tap; the marker has to travel 1.0 to a team's line
 TUG_MAX_RATE = 16         # taps per second a phone may count, so an auto-clicker can't win
+# Neon Tag: phones are camera blasters, players wear printed square tags (ArUco MIP 36h12 markers)
+TAG_DRONE = 33            # the bonus target the TV shows now and then
+TAG_DAMAGE = 25           # four hits take you down (two while overcharged)
+TAG_RESPAWN = 6.0
+TAG_SPAWN_SAFE = 2.0      # seconds of protection after coming back
+TAG_MIN_GAP = 0.16        # fastest a phone may fire
 
 
 def _norm(s):
@@ -65,7 +71,7 @@ class Games:
         self.phase = "idle"       # idle | lobby | turn | question | reveal | over
         self.settings = {"draw_rounds": 2, "draw_seconds": 80, "quiz_count": 10, "quiz_seconds": 20,
                          "race_laps": 2, "race_ai": 5, "boat_length": 2, "boat_bots": 0,
-                         "tug_first_to": 2, "tug_balance": 1}
+                         "tug_first_to": 2, "tug_balance": 1, "tag_minutes": 4, "tag_style": 0, "tag_lives": 3}
         self.tug_names = {"A": "Team Blue", "B": "Team Red"}
         self.custom_words, self.custom_questions = [], []
         self.feed = []
@@ -99,6 +105,8 @@ class Games:
             with self.cond:
                 if self.phase == "tug":
                     self._tug_tick()
+                elif self.phase == "tag":
+                    self._tag_tick()
                 if self.deadline and time.time() >= self.deadline:
                     self.deadline = None
                     self._timeout()
@@ -134,8 +142,10 @@ class Games:
             token = secrets.token_urlsafe(16)
             used = {p["color"] for p in self.players.values()}
             color = next((c for c in PLAYER_COLORS if c not in used), PLAYER_COLORS[0])
+            used_tags = {p.get("tag") for p in self.players.values()}
             self.players[token] = {"id": secrets.token_hex(4), "name": name, "score": 0, "color": color,
-                                   "joined": time.time(), "last_guess": 0, "team": None}
+                                   "joined": time.time(), "last_guess": 0, "team": None,
+                                   "tag": next(i for i in range(1, MAX_PLAYERS + 2) if i not in used_tags)}
             if self.mode == "tug":
                 self.players[token]["team"] = self._tug_open_team()   # smaller side with room, else watch
             self._say(f"{name} joined", "join")
@@ -157,6 +167,8 @@ class Games:
                 self.leave(token)
 
     def _player_gone(self, token):
+        if self.phase == "tag":
+            getattr(self, "tagg", {}).get("st", {}).pop(token, None)
         if self.phase == "tug":
             getattr(self, "tug", {}).get("pending", {}).pop(token, None)
         if self.phase == "turn":
@@ -170,7 +182,7 @@ class Games:
 
     # ----------------------------------------------------------------- host
     def open(self, mode, settings=None, words=None, questions=None, teams=None):
-        if mode not in ("draw", "quiz", "race", "boat", "tug"):
+        if mode not in ("draw", "quiz", "race", "boat", "tug", "tag"):
             raise ValueError("unknown game")
         with self.cond:
             self.mode, self.phase, self.deadline = mode, "lobby", None
@@ -188,6 +200,9 @@ class Games:
             s["boat_bots"] = max(0, min(3, s["boat_bots"]))
             s["tug_first_to"] = max(1, min(3, s["tug_first_to"]))
             s["tug_balance"] = 1 if s["tug_balance"] else 0
+            s["tag_minutes"] = max(2, min(10, s["tag_minutes"]))
+            s["tag_style"] = max(0, min(2, s["tag_style"]))
+            s["tag_lives"] = max(1, min(9, s["tag_lives"]))
             if isinstance(teams, dict):
                 for k in ("A", "B"):
                     if teams.get(k):
@@ -244,6 +259,9 @@ class Games:
                 self.phase = "tug"
                 self._publish()
                 return
+            elif self.mode == "tag":
+                self._tag_start()
+                return
             elif self.mode == "boat":
                 order = sorted(self.players.items(), key=lambda kv: kv[1]["joined"])
                 self.boat = {"id": secrets.token_hex(4), "seed": random.randint(1, 2 ** 31 - 1),
@@ -277,6 +295,8 @@ class Games:
                 self._finish()
             elif self.phase == "tug":
                 self._finish()
+            elif self.phase == "tag":
+                self._tag_over()
 
     def end(self):
         with self.cond:
@@ -678,6 +698,172 @@ class Games:
         self._say(f"{self.tug_names[team]} win round {g['round']}!", "win")
         self._publish()
 
+    # -------------------------------------------------------------- neon tag
+    def _tag_start(self):
+        order = sorted(self.players, key=lambda t: self.players[t]["joined"])
+        style = self.settings["tag_style"]
+        if style == 1 and len(order) < 2:
+            raise ValueError("Team play needs at least 2 players")
+        for i, t in enumerate(order):
+            self.players[t]["team"] = ("A" if i % 2 == 0 else "B") if style == 1 else None
+        now = time.time()
+        self.tagg = {"id": secrets.token_hex(4), "stage": "countdown", "stage_end": now + 5, "end": None,
+                     "drone": None, "next_drone": now + 25, "team_score": {"A": 0, "B": 0},
+                     "st": {t: self._tag_fresh() for t in order}}
+        self.phase, self.deadline = "tag", None
+        self._publish()
+
+    def _tag_fresh(self):
+        return {"hp": 100, "shield": 0, "down_until": 0, "spawn_until": 0, "boost_until": 0, "kills": 0, "deaths": 0,
+                "hits": 0, "shots": 0, "lives": self.settings["tag_lives"], "out": False, "last_shot": 0, "by": None}
+
+    def _tag_tick(self):
+        g, now = self.tagg, time.time()
+        if g["stage"] == "countdown":
+            if now >= g["stage_end"]:
+                g["stage"], g["end"] = "play", now + self.settings["tag_minutes"] * 60
+                g["next_drone"] = now + random.uniform(15, 25)
+                self._publish({"type": "tag_fx", "kind": "go"})
+                self._publish()
+            return
+        if g["stage"] != "play":
+            return
+        changed = False
+        for t, st in g["st"].items():
+            if st["down_until"] and now >= st["down_until"] and not st["out"]:
+                st.update(hp=100, down_until=0, spawn_until=now + TAG_SPAWN_SAFE, by=None)
+                changed = True
+                p = self.players.get(t)
+                if p:
+                    self._publish({"type": "tag_fx", "kind": "respawn", "to": p["id"]})
+        d = g["drone"]
+        if d and now >= d["until"]:
+            g["drone"], g["next_drone"], changed = None, now + random.uniform(18, 30), True
+        elif not d and now >= g["next_drone"]:
+            g["drone"] = {"id": TAG_DRONE, "kind": random.choice(["shield", "overcharge", "points"]), "until": now + 9,
+                          "x": round(random.uniform(0.3, 0.7), 2), "y": round(random.uniform(0.38, 0.62), 2)}
+            self._publish({"type": "tag_fx", "kind": "drone"})
+            changed = True
+        if changed:
+            self._publish()
+        if now >= g["end"]:
+            self._tag_over()
+        elif self.settings["tag_style"] == 2 and len(g["st"]) > 1:
+            alive = [t for t, st in g["st"].items() if not st["out"] and t in self.players]
+            if len(alive) <= 1:
+                self._tag_over()
+
+    def _tag_over(self):
+        g = self.tagg
+        g["stage"], g["drone"] = "over", None
+        self.feed = []
+        if self.settings["tag_style"] == 1:
+            a, b = g["team_score"]["A"], g["team_score"]["B"]
+            self._say("🤝 It's a draw!" if a == b else f"🏆 Team {'Blue' if a > b else 'Red'} wins {max(a, b)}–{min(a, b)}!", "win")
+            self.phase, self.deadline = "over", None
+            self._publish()
+        else:
+            self._finish()
+
+    def tag_shot(self, token, marker):
+        """A trigger pull from one phone. `marker` is the tag under its crosshair (None for a miss)."""
+        with self.cond:
+            p = self._player(token)
+            g = getattr(self, "tagg", None)
+            if self.phase != "tag" or not g or g["stage"] != "play" or token not in g["st"]:
+                return {"ok": True, "hit": False, "why": "not playing"}
+            me, now = g["st"][token], time.time()
+            if me["out"] or me["down_until"]:
+                return {"ok": True, "hit": False, "why": "down"}
+            if now - me["last_shot"] < TAG_MIN_GAP:
+                return {"ok": True, "hit": False, "why": "too fast"}
+            me["last_shot"] = now
+            me["shots"] += 1
+            me["spawn_until"] = 0          # shooting ends your spawn protection
+            if marker is None:
+                return {"ok": True, "hit": False}
+            marker = int(marker)
+            if marker == TAG_DRONE:
+                d = g["drone"]
+                if not d:
+                    return {"ok": True, "hit": False}
+                g["drone"], g["next_drone"] = None, now + random.uniform(18, 30)
+                me["hits"] += 1
+                if d["kind"] == "shield":
+                    me["shield"] = 50
+                elif d["kind"] == "overcharge":
+                    me["boost_until"] = now + 12
+                else:
+                    p["score"] += 60
+                p["score"] += 20
+                self._say(f"{p['name']} grabbed the {d['kind']}!", "correct")
+                self._publish({"type": "tag_fx", "kind": "drone_hit", "by": p["id"], "bonus": d["kind"]})
+                self._publish()
+                return {"ok": True, "hit": True, "drone": d["kind"]}
+            victim_t = next((t for t, q in self.players.items() if q.get("tag") == marker and t in g["st"]), None)
+            if not victim_t or victim_t == token:
+                return {"ok": True, "hit": False}
+            v, vs = self.players[victim_t], g["st"][victim_t]
+            if self.settings["tag_style"] == 1 and v.get("team") == p.get("team"):
+                return {"ok": True, "hit": False, "why": "teammate", "name": v["name"]}
+            if vs["out"] or vs["down_until"]:
+                return {"ok": True, "hit": False, "why": "already down", "name": v["name"]}
+            if now < vs["spawn_until"]:
+                return {"ok": True, "hit": False, "why": "protected", "name": v["name"]}
+            dmg = TAG_DAMAGE * (2 if now < me["boost_until"] else 1)
+            soak = min(vs["shield"], dmg)
+            vs["shield"] -= soak
+            vs["hp"] = max(0, vs["hp"] - (dmg - soak))
+            me["hits"] += 1
+            p["score"] += 10
+            ko = vs["hp"] <= 0
+            if ko:
+                me["kills"] += 1
+                vs["deaths"] += 1
+                vs["by"] = p["name"]
+                p["score"] += 50
+                if self.settings["tag_style"] == 1 and p.get("team") in ("A", "B"):
+                    g["team_score"][p["team"]] += 1
+                if self.settings["tag_style"] == 2:
+                    vs["lives"] -= 1
+                    vs["out"] = vs["lives"] <= 0
+                vs["down_until"] = now + TAG_RESPAWN if not vs["out"] else 0
+                self._say(f"{p['name']} ⚡ {v['name']}" + (" (out!)" if vs["out"] else ""), "win")
+            self._publish({"type": "tag_hit", "by": p["id"], "to": v["id"], "dmg": dmg, "ko": ko,
+                           "hp": vs["hp"], "shield": vs["shield"], "by_name": p["name"], "to_name": v["name"]})
+            self._publish()
+            return {"ok": True, "hit": True, "ko": ko, "name": v["name"], "hp": vs["hp"], "out": vs["out"]}
+
+    def tag_cards(self):
+        with self.cond:
+            return [{"tag": p["tag"], "name": p["name"], "color": p["color"]}
+                    for p in sorted(self.players.values(), key=lambda q: q["tag"])]
+
+    def _tag_view(self, me_token):
+        g = getattr(self, "tagg", None)
+        out = {"style": self.settings["tag_style"], "minutes": self.settings["tag_minutes"], "lives": self.settings["tag_lives"],
+               "drone_tag": TAG_DRONE, "respawn": TAG_RESPAWN}
+        now = time.time()
+        roster = []
+        for t, p in sorted(self.players.items(), key=lambda kv: kv[1]["joined"]):
+            r = {"id": p["id"], "name": p["name"], "color": p["color"], "tag": p.get("tag"), "team": p.get("team"), "score": p["score"]}
+            st = g["st"].get(t) if g and self.phase in ("tag", "over") else None
+            if st:
+                r.update(hp=st["hp"], shield=st["shield"], kills=st["kills"], deaths=st["deaths"], lives=st["lives"], out=st["out"],
+                         down=round(max(0, st["down_until"] - now), 1) if st["down_until"] else 0,
+                         safe=now < st["spawn_until"], boost=round(max(0, st["boost_until"] - now), 1), by=st["by"],
+                         acc=round(100 * st["hits"] / st["shots"]) if st["shots"] else None)
+            roster.append(r)
+        out["roster"] = roster
+        if g and self.phase in ("tag", "over"):
+            d = g["drone"]
+            out.update(id=g["id"], stage=g["stage"], team_score=g["team_score"],
+                       left=round(max(0, (g["stage_end"] if g["stage"] == "countdown" else g["end"] or now) - now), 1),
+                       drone=dict(d, left=round(d["until"] - now, 1)) if d else None)
+        if me_token and me_token in self.players:
+            out["you_tag"] = self.players[me_token].get("tag")
+        return out
+
     # ---------------------------------------------------------------- views
     def _public_players(self):
         return [{"id": p["id"], "name": p["name"], "score": p["score"], "color": p["color"],
@@ -738,6 +924,8 @@ class Games:
                                     stage_left=max(0, round(g["stage_end"] - time.time(), 1)))
                 if me:
                     v["tug"]["you_team"] = me.get("team")
+            if self.mode == "tag":
+                v["tag"] = self._tag_view(token)
             if self.mode == "quiz" and self.phase in ("question", "reveal"):
                 v["quiz"] = {"index": self.q_i + 1, "total": len(self.questions), "question": self.q["text"],
                              "options": self.q["options"], "answered": len(self.answers),
