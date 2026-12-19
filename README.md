@@ -190,14 +190,16 @@ Party games, with everyone's phone as the controller. Players need nothing insta
   lake with reeds, a pier and a setting sun. Ducks take off from the reeds, zig-zag about and fly away if nobody gets
   them. Each phone is the same gun as Neon Tag (pistol, shot sound, 20 shots and reload, bullet holes, full-screen
   landscape): point it at a duck on the TV and tap. Most ducks wins; a rare **golden duck** is faster and worth 2.
-  - **How the phone knows what it hit:** when anyone fires, the TV goes black for a quarter of a second with a solid
-    colour box (red, yellow, green or blue) over each duck. The phone reads the colour under its crosshair from the
-    camera and tells the remote which duck that was. So aim at the TV screen itself, from where you can see all of it.
+  - **How the phone knows what it hit:** each flying duck sits in a glowing ring of its own colour (green, cyan or
+    blue, colours the lake scene doesn't use). When you tap, the phone reads the colour under its crosshair from the
+    camera and tells the remote, which gives that duck to you. The TV picture never changes. Aim at the TV screen
+    itself, from where you can see all of it.
   - **Difficulty:** Easy (one duck at a time, slow, 8 per round), Normal (two at a time, 10 per round) and Hard (three
     at a time, fast, 12 per round). Every round is a little faster. Pick 3–10 rounds in the Games tab.
   - Uses the same secure link as Neon Tag (the camera needs it), but no outfit scan and no download.
-  - Tips: turn the TV brightness up, and don't sit too far back. If shots say **AIM AT THE TV**, the phone didn't see
-    the flash: point it straight at the screen.
+  - Tips: turn the TV brightness up, and don't sit too far back. In the lobby the passing ducks have rings too, so
+    **Turn on the camera** and practise on them. Text on the TV uses the Press Start 2P font (SIL Open Font License,
+    `remote/web/fonts/`).
 - **Your own content:** add family words, or questions as `Question | right answer | wrong | wrong | wrong`, one
   per line. They're used first, topped up from the built-in lists in `remote/games_data.py`.
 - Other phones can only join and play. They can't press TV keys, open apps or control the game.

@@ -27,13 +27,12 @@ TAG_DAMAGE = 25           # four hits take you down (two while overcharged)
 TAG_RESPAWN = 6.0
 # Pixel Ducks, by difficulty (easy, normal, hard)
 DUCK_PER_ROUND = (8, 10, 12)  # ducks per round
-DUCK_CAP = (1, 2, 3)          # most ducks in the air at once (up to 4 target colours)
+DUCK_CAP = (1, 2, 3)          # most ducks in the air at once (one ring colour each, 3 colours)
 DUCK_LIFE = (8.0, 6.0, 4.2)   # seconds before a duck flies away
 DUCK_SPEED = (38, 56, 78)     # TV pixels per second, on the 320x180 screen
 DUCK_GAP = (1.6, 1.1, 0.7)    # seconds between take-offs
 DUCK_GOLD = 0.1               # chance of a golden duck: faster, leaves sooner, worth 2
 DUCK_BREAK = 4.5              # seconds between rounds
-DUCK_SHOT_WINDOW = 1.6        # a phone must report what it saw this soon after its shot
 TAG_SPAWN_SAFE = 2.0      # seconds of protection after coming back
 TAG_MIN_GAP = 0.16        # fastest a phone may fire
 
@@ -905,7 +904,7 @@ class Games:
         self.duckg = {"id": secrets.token_hex(4), "stage": "countdown", "stage_end": now + 5, "round": 1,
                       "rounds": self.settings["duck_rounds"], "per_round": DUCK_PER_ROUND[lvl], "spawned": 0,
                       "live": {}, "next_spawn": 0, "next_id": 1, "round_hits": 0, "round_tally": {},
-                      "st": {t: {"hits": 0, "shots": 0, "shot": None} for t in self.players}}
+                      "st": {t: {"hits": 0, "shots": 0, "last": 0} for t in self.players}}
         self.phase, self.deadline = "ducks", None
         self._publish()
 
@@ -936,7 +935,7 @@ class Games:
         r = self._duck_rules()
         if g["spawned"] < g["per_round"] and len(g["live"]) < r["cap"] and now >= g["next_spawn"]:
             used = {d["slot"] for d in g["live"].values()}
-            slot = next(i for i in range(4) if i not in used)
+            slot = next(i for i in range(3) if i not in used)
             gold = random.random() < DUCK_GOLD
             did, g["next_id"] = g["next_id"], g["next_id"] + 1
             g["live"][did] = {"id": did, "slot": slot, "seed": random.randint(1, 2 ** 31 - 1), "born": now,
@@ -957,41 +956,24 @@ class Games:
         if changed:
             self._publish()
 
-    def ducks_shot(self, token):
-        """A player pulled the trigger: flash the targets on the TV and remember which duck wore which colour."""
+    def ducks_shot(self, token, slot):
+        """A player fired. Each duck on the TV wears a ring in its own colour; the phone says which colour was
+        under its crosshair (or -1 for none), and that duck is theirs if it's still flying."""
         with self.cond:
             p = self._player(token)
             if self.phase != "ducks" or self.duckg["stage"] != "play":
                 return {"ok": False, "why": "not playing"}
             g, now = self.duckg, time.time()
-            st = g["st"].setdefault(token, {"hits": 0, "shots": 0, "shot": None})
-            if st["shot"] and now - st["shot"]["t"] < 0.15:
+            st = g["st"].setdefault(token, {"hits": 0, "shots": 0, "last": 0})
+            if now - st.get("last", 0) < 0.15:
                 return {"ok": False, "why": "too fast"}
+            st["last"] = now
             st["shots"] += 1
-            sid = secrets.token_hex(3)
-            st["shot"] = {"id": sid, "t": now, "slots": {d["slot"]: did for did, d in g["live"].items()}, "used": False}
-            self._publish({"type": "duck_flash", "by": p["id"]})
-            return {"ok": True, "shot": sid, "targets": len(g["live"])}
-
-    def ducks_hit(self, token, shot, slot):
-        """The phone saw a target colour under its crosshair during the flash after its shot."""
-        with self.cond:
-            p = self._player(token)
-            if self.phase != "ducks":
-                return {"ok": True, "hit": False, "why": "not playing"}
-            g, now = self.duckg, time.time()
-            st = g["st"].get(token)
-            s = st and st["shot"]
-            if not s or s["id"] != shot or s["used"] or now - s["t"] > DUCK_SHOT_WINDOW:
-                return {"ok": True, "hit": False, "why": "late"}
-            did = s["slots"].get(slot)
-            if did is None:   # a duck that took off between the shot and the flash still counts
-                did = next((i for i, d in g["live"].items() if d["slot"] == slot), None)
-            d = g["live"].get(did) if did is not None else None
-            if not d:
-                return {"ok": True, "hit": False, "why": "gone"}
-            s["used"] = True
-            del g["live"][did]
+            self._publish({"type": "duck_shot", "by": p["id"]})
+            did = next((i for i, d in g["live"].items() if d["slot"] == slot), None) if slot >= 0 else None
+            if did is None:
+                return {"ok": True, "hit": False, "why": "gone" if slot >= 0 else "miss"}
+            d = g["live"].pop(did)
             pts = 2 if d["gold"] else 1
             st["hits"] += 1
             p["score"] += pts

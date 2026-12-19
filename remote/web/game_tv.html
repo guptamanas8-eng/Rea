@@ -236,7 +236,7 @@ function onEvent(ev) {
   else if (ev.type === 'boat_toot') { if (boatId) Boat.toot(ev.id, ev.seat, ev.power); }
   else if (ev.type === 'tug') { if (tugOn) Tug.event(ev); }
   else if (ev.type === 'tag_hit' || ev.type === 'tag_fx') { if (tagOn) TagTV.event(ev); }
-  else if (ev.type === 'duck_flash' || ev.type === 'duck_hit' || ev.type === 'duck_fx') { if (ducksOn) DucksTV.event(ev); }
+  else if (ev.type === 'duck_shot' || ev.type === 'duck_hit' || ev.type === 'duck_fx') { if (ducksOn) DucksTV.event(ev); }
   else if (ev.type === 'strokes') { strokes = ev.strokes; redraw(); }
   else if (ev.type === 'points') {
     let s = strokes.find(x => x.id === ev.id);

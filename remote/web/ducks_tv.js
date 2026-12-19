@@ -1,16 +1,18 @@
 // Pixel Ducks, TV side: a retro dusk lake drawn at 320x180 and blown up with hard pixels.
-// Ducks take off from the reeds, zig-zag about and fly away if nobody gets them. When any phone fires, the
-// screen flashes black for a moment with a bright coloured box over each duck (one colour per duck); the
-// phone's camera reads which colour was under its crosshair. All art and sounds here are drawn and synthesised
-// in code for this game.
+// Ducks take off from the reeds, zig-zag about and fly away if nobody gets them. Each flying duck wears a
+// glowing ring in its own colour (green, cyan or blue, colours the lake scene never uses): a phone's camera reads
+// which ring is under its crosshair when it fires. All art and sounds are drawn and synthesised in code here;
+// text uses Press Start 2P (SIL Open Font License, web/fonts/).
 (function () {
   'use strict';
-  const LW = 320, LH = 180, FLASH = 0.26, WATER = 146;
-  const SLOT = ['#ff0000', '#ffff00', '#00ff00', '#0060ff'];         // target colours, must match the phone's
+  const LW = 320, LH = 180, WATER = 146, DS = 2;   // DS: ducks drawn at double pixel size
+  const SLOT = ['#19ff4b', '#00e1ff', '#2b5bff'];          // ring colours, must match the phone's (tag_play.js)
+  const RIM = ['#b8ffc8', '#c4f7ff', '#b9c9ff'];
+  const FONT = '"Press Start 2P", "Courier New", monospace';
   const LEVEL = ['EASY', 'NORMAL', 'HARD'];
   let canvas, g, lo, L, raf = 0, view = null, gotAt = 0, qr = null, qrUrl = '';
-  let ducks = new Map(), pops = [], splashes = [], feathers = [], flashUntil = 0, lastStage = '', lastBeep = -1, tally = [], deco = [];
-  let scale = 1, ox = 0, oy = 0;
+  let ducks = new Map(), pops = [], splashes = [], feathers = [], texts = [], lastStage = '', lastBeep = -1, tally = [], deco = [];
+  let scale = 1, ox = 0, oy = 0, fontAsked = false;
   const now = () => performance.now() / 1000;
 
   // ------------------------------------------------------------------ tiny seeded random
@@ -51,32 +53,23 @@
     win() { [523, 523, 523, 698, 880, 784, 1046].forEach((f, i) => beep('square', f, 0, i === 6 ? 0.6 : 0.14, 0.17, i * 0.15)); },
   };
 
-  // ------------------------------------------------------------------ pixel text: drawn small, then hard-edged
-  const textCache = new Map();
-  function glyphs(str, col, size) {
-    const key = str + '|' + col + '|' + size;
-    let c = textCache.get(key);
-    if (c) return c;
-    const m = document.createElement('canvas').getContext('2d');
-    const font = `bold ${size}px "Courier New", monospace`;
-    m.font = font;
-    const w = Math.ceil(m.measureText(str).width) + 2, h = Math.ceil(size * 1.25) + 2;
-    c = document.createElement('canvas'); c.width = w; c.height = h;
-    const x = c.getContext('2d'); x.font = font; x.textBaseline = 'top'; x.fillStyle = col; x.fillText(str, 1, 1);
-    const id = x.getImageData(0, 0, w, h), d = id.data;
-    for (let i = 3; i < d.length; i += 4) d[i] = d[i] > 110 ? 255 : 0;
-    x.putImageData(id, 0, 0);
-    if (textCache.size > 400) textCache.clear();
-    textCache.set(key, c);
-    return c;
-  }
+  // ------------------------------------------------------------------ text: laid out in scene pixels, drawn sharp on the big canvas
+  function tw(str, size) { g.font = `${size * scale}px ${FONT}`; return g.measureText(str).width / scale; }
   function ptext(str, x, y, col, align, size, shadow) {
-    str = String(str); size = size || 8;
-    const c = glyphs(str, col, size), w = c.width;
-    const px = Math.round(align === 'center' ? x - w / 2 : align === 'right' ? x - w : x), py = Math.round(y);
-    if (shadow !== false) L.drawImage(glyphs(str, shadow || '#140a20', size), px + 1, py + 1);
-    L.drawImage(c, px, py);
+    str = String(str); size = size || 6;
+    const w = tw(str, size), px = align === 'center' ? x - w / 2 : align === 'right' ? x - w : x;
+    texts.push({ str, x: px, y, col, size, shadow: shadow === false ? null : (shadow || '#140a20') });
     return w;
+  }
+  function flushText() {
+    g.textBaseline = 'top'; g.textAlign = 'left';
+    for (const t of texts) {
+      g.font = `${t.size * scale}px ${FONT}`;
+      const X = ox + t.x * scale, Y = oy + t.y * scale, d = Math.max(2, Math.round(t.size * scale * 0.09));
+      if (t.shadow) { g.fillStyle = t.shadow; g.fillText(t.str, X + d, Y + d); }
+      g.fillStyle = t.col; g.fillText(t.str, X, Y);
+    }
+    texts = [];
   }
 
   // ------------------------------------------------------------------ duck sprites (16 x 12, facing right)
@@ -115,12 +108,22 @@
     else if (d.mode === 'fall') { frame = 3; flipY = Math.floor(t * 10) % 2 === 0; }
     else frame = [0, 1, 2, 1][Math.floor((t + d.phase) * (d.mode === 'escape' ? 16 : 10)) % 4];
     const s = sprite(frame, pal, pk), x = Math.round(d.x), y = Math.round(d.y);
+    if (d.live && d.mode === 'fly' && d.slot >= 0) ring(x, y, d.slot, t);
     L.save(); L.translate(x, y);
     if (d.vx < 0 && d.mode !== 'fall') L.scale(-1, 1);
     if (flipY) L.scale(1, -1);
-    L.drawImage(s, -8, -6);
+    L.drawImage(s, -8 * DS, -6 * DS, 16 * DS, 12 * DS);
     L.restore();
-    if (d.gold && d.mode === 'fly' && Math.floor(t * 8) % 2) { L.fillStyle = '#fff6c0'; L.fillRect(x + ((t * 37) % 14) - 7, y - 8, 1, 1); L.fillRect(x - 6, y + ((t * 23) % 10) - 4, 1, 1); }
+    if (d.gold && d.mode === 'fly' && Math.floor(t * 8) % 2) { L.fillStyle = '#fff6c0'; L.fillRect(x + ((t * 37) % 26) - 13, y - 14, 1, 1); L.fillRect(x - 12, y + ((t * 23) % 18) - 8, 1, 1); }
+  }
+
+  // the target ring: a glowing disc in the duck's colour, solid enough for a phone camera to read
+  function ring(x, y, slot, t) {
+    const R = 19;
+    L.globalAlpha = 0.82; L.fillStyle = SLOT[slot];
+    for (let j = -R; j <= R; j++) { const w = Math.floor(Math.sqrt(R * R - j * j)); L.fillRect(x - w, y + j, w * 2 + 1, 1); }
+    L.globalAlpha = 1; L.fillStyle = RIM[slot];
+    for (let a = 0; a < 64; a++) { const an = a / 64 * Math.PI * 2 + t * 0.8; L.fillRect(Math.round(x + Math.cos(an) * R), Math.round(y + Math.sin(an) * R), 1, 1); }
   }
 
   // ------------------------------------------------------------------ the scene (drawn once into a buffer)
@@ -201,7 +204,7 @@
     const r = rng(d.seed);
     const k = {
       id: d.id, slot: d.slot, gold: d.gold, plume: Math.floor(r() * 3), phase: r(), r,
-      x: 40 + r() * 240, y: 150, vx: 0, vy: 0, speed: d.speed, turn: 0, mode: 'fly', modeAt: 0, live: true,
+      x: 50 + r() * 220, y: 156, vx: 0, vy: 0, speed: d.speed, turn: 0, mode: 'fly', modeAt: 0, live: true,
     };
     newHeading(k, true);
     return k;
@@ -221,13 +224,13 @@
     if (k.mode === 'fly') {
       k.turn -= dt; if (k.turn <= 0) newHeading(k, false);
       k.x += k.vx * dt; k.y += k.vy * dt;
-      if (k.x < 10) { k.x = 10; k.vx = Math.abs(k.vx); }
-      if (k.x > LW - 10) { k.x = LW - 10; k.vx = -Math.abs(k.vx); }
-      if (k.y < 22) { k.y = 22; k.vy = Math.abs(k.vy); }
-      if (k.y > 128 && k.vy > 0) { k.vy = -Math.abs(k.vy); }
+      if (k.x < 22) { k.x = 22; k.vx = Math.abs(k.vx); }
+      if (k.x > LW - 22) { k.x = LW - 22; k.vx = -Math.abs(k.vx); }
+      if (k.y < 36) { k.y = 36; k.vy = Math.abs(k.vy); }
+      if (k.y > 122 && k.vy > 0) { k.vy = -Math.abs(k.vy); }
     } else if (k.mode === 'escape') {
       k.x += k.vx * dt * 0.4; k.y -= k.speed * 1.8 * dt;
-      if (k.y < -20) return false;
+      if (k.y < -30) return false;
     } else if (k.mode === 'hit') {
       if (t - k.modeAt > 0.4) { k.mode = 'fall'; k.modeAt = t; k.vy = 20; }
     } else if (k.mode === 'fall') {
@@ -255,14 +258,14 @@
   // ------------------------------------------------------------------ screens
   function hud(t) {
     const dv = view.ducks;
-    L.fillStyle = 'rgba(16,8,28,.55)'; L.fillRect(0, 0, LW, 13);
-    ptext(`ROUND ${dv.round}/${dv.rounds}`, 4, 2, '#ffd27a', 'left', 8);
-    ptext(LEVEL[dv.level], LW - 4, 2, '#9fe8ff', 'right', 8);
+    L.fillStyle = 'rgba(16,8,28,.6)'; L.fillRect(0, 0, LW, 15);
+    ptext(`ROUND ${dv.round}/${dv.rounds}`, 5, 4, '#ffd27a', 'left', 6);
+    ptext(LEVEL[dv.level], LW - 5, 4, '#9fe8ff', 'right', 6);
     // scores in the middle of the top bar
-    const ro = dv.roster.slice().sort((a, b) => b.score - a.score).slice(0, 6);
-    let parts = ro.map(r => ({ s: `${r.name.slice(0, 7).toUpperCase()} ${r.score}`, c: r.color }));
-    let x = LW / 2 - parts.reduce((w, p) => w + glyphs(p.s, '#fff', 8).width + 8, 0) / 2;
-    for (const p of parts) { L.fillStyle = p.c; L.fillRect(Math.round(x), 5, 3, 3); x += 5; x += ptext(p.s, x, 2, '#ffffff', 'left', 8) + 3; }
+    const ro = dv.roster.slice().sort((a, b) => b.score - a.score).slice(0, 4);
+    const parts = ro.map(r => ({ s: `${r.name.slice(0, 6).toUpperCase()} ${r.score}`, c: r.color }));
+    let x = LW / 2 - parts.reduce((w, p) => w + tw(p.s, 6) + 12, 0) / 2;
+    for (const p of parts) { L.fillStyle = p.c; L.fillRect(Math.round(x), 5, 4, 4); x += 6; x += ptext(p.s, x, 4, '#ffffff', 'left', 6) + 6; }
     // round tally along the bottom: one little duck per duck of the round
     const n = dv.per_round, w = 9, x0 = Math.round(LW / 2 - (n * w) / 2);
     L.fillStyle = 'rgba(10,6,16,.7)'; L.fillRect(x0 - 4, 169, n * w + 8, 10);
@@ -274,56 +277,55 @@
       if (s === 'away') { L.fillStyle = '#ffd0d0'; L.fillRect(xx + 2, 172, 1, 1); L.fillRect(xx + 4, 174, 1, 1); }
     }
   }
+  function panel(x, y, w, h) { L.fillStyle = 'rgba(16,8,28,.78)'; L.fillRect(x, y, w, h); L.fillStyle = '#ffd27a'; L.fillRect(x, y, w, 1); L.fillRect(x, y + h - 1, w, 1); }
   function lobby(t) {
     const v = view, dv = v.ducks;
-    // title with a chunky shadow
-    const ty = 18;
-    ptext('PIXEL', 86, ty, '#ffd27a', 'center', 22, '#3a1430');
-    ptext('DUCKS', 86, ty + 22, '#ffffff', 'center', 22, '#3a1430');
-    ptext(`${LEVEL[dv.level]} · ${dv.rounds} ROUNDS · ${dv.per_round} DUCKS EACH`, 86, ty + 48, '#9fe8ff', 'center', 8);
-    const lines = ['1 SCAN THE CODE TO JOIN', '2 POINT YOUR PHONE AT THE TV', '3 TAP TO SHOOT A DUCK', '  MOST DUCKS WINS!'];
-    lines.forEach((s, i) => ptext(s, 14, 78 + i * 10, '#ffffff', 'left', 8));
-    ptext('PHONE SAYS "NOT PRIVATE"?', 14, 122, '#ffb35c', 'left', 7);
-    ptext('TAP ADVANCED > PROCEED', 14, 130, '#ffb35c', 'left', 7);
-    // QR card on the right (the code itself is drawn sharp on the big canvas)
-    L.fillStyle = '#140a20'; L.fillRect(206, 18, 104, 118); L.fillStyle = '#ffffff'; L.fillRect(210, 22, 96, 96);
-    ptext((v.join_url || '').replace(/^https?:\/\//, ''), 258, 122, '#ffffff', 'center', 6);
+    panel(8, 10, 190, 150);
+    ptext('PIXEL', 103, 18, '#ffd27a', 'center', 18, '#3a1430');
+    ptext('DUCKS', 103, 40, '#ffffff', 'center', 18, '#3a1430');
+    ptext(`${LEVEL[dv.level]} - ${dv.rounds} ROUNDS - ${dv.per_round} DUCKS`, 103, 64, '#9fe8ff', 'center', 5);
+    ['1 SCAN THE CODE TO JOIN', '2 POINT PHONE AT THE TV', '3 TAP TO SHOOT A DUCK', '  MOST DUCKS WINS!'].forEach((s, i) => ptext(s, 16, 78 + i * 10, '#ffffff', 'left', 6));
+    ptext('PHONE SAYS "NOT PRIVATE"?', 16, 120, '#ffb35c', 'left', 5);
+    ptext('TAP ADVANCED, THEN PROCEED', 16, 128, '#ffb35c', 'left', 5);
     // who's in
     const ro = dv.roster;
-    ptext(ro.length ? `PLAYERS (${ro.length})` : 'WAITING FOR PLAYERS…', 14, 141, '#ffd27a', 'left', 8);
-    let x = 14;
-    for (const r of ro.slice(0, 8)) { L.fillStyle = r.color; L.fillRect(x, 155, 4, 4); x += 6; x += ptext(r.name.slice(0, 8).toUpperCase(), x, 152, '#ffffff', 'left', 8) + 6; if (x > 300) break; }
+    ptext(ro.length ? `PLAYERS (${ro.length})` : 'WAITING FOR PLAYERS', 16, 139, '#ffd27a', 'left', 5);
+    let x = 16;
+    for (const r of ro.slice(0, 6)) { const nm = r.name.slice(0, 7).toUpperCase(), w = tw(nm, 5) + 10; if (x + w > 194) break; L.fillStyle = r.color; L.fillRect(x, 149, 4, 4); ptext(nm, x + 6, 148, '#ffffff', 'left', 5); x += w + 4; }
+    // QR card on the right (the code itself is drawn sharp on the big canvas)
+    L.fillStyle = '#140a20'; L.fillRect(206, 10, 106, 122); L.fillStyle = '#ffffff'; L.fillRect(210, 14, 98, 98);
+    ptext((v.join_url || '').replace(/^https?:\/\//, ''), 259, 119, '#ffffff', 'center', 4);
   }
   function countdown(t) {
     const dv = view.ducks, left = Math.max(0, dv.left - (t - gotAt)), n = Math.ceil(left);
     if (n !== lastBeep && n > 0 && n <= 3) { lastBeep = n; SFX.count(false); }
-    ptext(`ROUND ${dv.round}`, LW / 2, 44, '#ffd27a', 'center', 16, '#3a1430');
-    ptext(n > 0 && n <= 3 ? String(n) : n > 3 ? 'GET READY' : 'GO!', LW / 2, 70, '#ffffff', 'center', n > 3 ? 14 : 30, '#3a1430');
-    ptext('AIM AT THE TV', LW / 2, 110, '#9fe8ff', 'center', 8);
+    ptext(`ROUND ${dv.round}`, LW / 2, 40, '#ffd27a', 'center', 14, '#3a1430');
+    ptext(n > 0 && n <= 3 ? String(n) : n > 3 ? 'GET READY' : 'GO!', LW / 2, 66, '#ffffff', 'center', n > 3 ? 12 : 28, '#3a1430');
+    ptext('AIM AT THE COLOURED RINGS', LW / 2, 108, '#9fe8ff', 'center', 6);
   }
   function roundBreak(t) {
     const dv = view.ducks, left = Math.max(0, dv.left - (t - gotAt));
-    L.fillStyle = 'rgba(16,8,28,.72)'; L.fillRect(60, 36, 200, 92);
-    ptext(`ROUND ${dv.round} CLEAR!`, LW / 2, 42, '#ffd27a', 'center', 14, '#3a1430');
-    ptext(`${dv.round_hits} OF ${dv.per_round} DUCKS DOWN`, LW / 2, 64, '#ffffff', 'center', 8);
+    panel(50, 36, 220, 92);
+    ptext(`ROUND ${dv.round} CLEAR!`, LW / 2, 44, '#ffd27a', 'center', 10, '#3a1430');
+    ptext(`${dv.round_hits} OF ${dv.per_round} DUCKS DOWN`, LW / 2, 66, '#ffffff', 'center', 6);
     const best = Object.entries(dv.round_tally || {}).sort((a, b) => b[1] - a[1])[0];
-    if (best) { const r = dv.roster.find(x => x.id === best[0]); if (r) ptext(`BEST SHOT: ${r.name.toUpperCase()} +${best[1]}`, LW / 2, 78, r.color, 'center', 8); }
-    ptext(`ROUND ${dv.round + 1} IN ${Math.ceil(left)}`, LW / 2, 104, '#9fe8ff', 'center', 8);
+    if (best) { const r = dv.roster.find(x => x.id === best[0]); if (r) ptext(`BEST SHOT: ${r.name.slice(0, 8).toUpperCase()} +${best[1]}`, LW / 2, 82, r.color, 'center', 6); }
+    ptext(`ROUND ${dv.round + 1} IN ${Math.ceil(left)}`, LW / 2, 106, '#9fe8ff', 'center', 6);
   }
   function over(t) {
     const dv = view.ducks, ranked = dv.roster.slice().sort((a, b) => b.score - a.score);
-    L.fillStyle = 'rgba(16,8,28,.78)'; L.fillRect(40, 16, 240, 148);
+    panel(36, 14, 248, 152);
     const top = ranked[0];
-    ptext(top ? `${top.name.toUpperCase()} WINS!` : 'GAME OVER', LW / 2, 22, '#ffd27a', 'center', 16, '#3a1430');
-    ptext('NAME', 58, 46, '#9fe8ff', 'left', 8); ptext('DUCKS', 178, 46, '#9fe8ff', 'right', 8); ptext('PTS', 222, 46, '#9fe8ff', 'right', 8); ptext('AIM', 262, 46, '#9fe8ff', 'right', 8);
+    ptext(top ? `${top.name.slice(0, 9).toUpperCase()} WINS!` : 'GAME OVER', LW / 2, 24, '#ffd27a', 'center', 12, '#3a1430');
+    ptext('NAME', 58, 50, '#9fe8ff', 'left', 6); ptext('DUCKS', 192, 50, '#9fe8ff', 'right', 6); ptext('PTS', 228, 50, '#9fe8ff', 'right', 6); ptext('AIM', 266, 50, '#9fe8ff', 'right', 6);
     ranked.slice(0, 8).forEach((r, i) => {
-      const y = 58 + i * 12;
-      if (i === 0 && Math.floor(t * 3) % 2) { L.fillStyle = '#ffd23a'; L.fillRect(48, y + 1, 6, 6); }
-      L.fillStyle = r.color; L.fillRect(58, y + 2, 4, 4);
-      ptext(r.name.slice(0, 10).toUpperCase(), 66, y, '#ffffff', 'left', 8);
-      ptext(String(r.hits || 0), 178, y, '#ffffff', 'right', 8);
-      ptext(String(r.score), 222, y, '#ffd27a', 'right', 8);
-      ptext(r.acc == null ? '-' : r.acc + '%', 262, y, '#ffffff', 'right', 8);
+      const y = 64 + i * 12;
+      if (i === 0 && Math.floor(t * 3) % 2) { L.fillStyle = '#ffd23a'; L.fillRect(46, y + 1, 5, 5); }
+      L.fillStyle = r.color; L.fillRect(56, y + 1, 4, 4);
+      ptext(r.name.slice(0, 9).toUpperCase(), 64, y, '#ffffff', 'left', 6);
+      ptext(String(r.hits || 0), 192, y, '#ffffff', 'right', 6);
+      ptext(String(r.score), 228, y, '#ffd27a', 'right', 6);
+      ptext(r.acc == null ? '-' : r.acc + '%', 266, y, '#ffffff', 'right', 6);
     });
   }
 
@@ -343,15 +345,12 @@
     for (const [id, k] of ducks) if (!step(k, dt, t)) ducks.delete(id);
     // decorative ducks in the lobby and on the podium
     if (stage === 'lobby' || stage === 'over') {
-      if (deco.length < 2 && Math.random() < 0.01) { const k = spawnLocal({ id: 'd' + t, slot: -1, seed: Math.floor(Math.random() * 1e9), speed: 40, gold: false }); deco.push(k); }
+      if (deco.length < 2 && Math.random() < 0.01) { const k = spawnLocal({ id: 'd' + t, slot: Math.floor(Math.random() * 3), seed: Math.floor(Math.random() * 1e9), speed: 40, gold: false }); deco.push(k); }
       deco = deco.filter(k => { if (t - (k.born || (k.born = t)) > 7 && k.mode === 'fly') k.mode = 'escape'; return step(k, dt, t); });
     } else deco = [];
 
-    if (t < flashUntil && stage === 'play') {
-      // light-gun flash: everything black, a solid colour box on each live duck
-      L.fillStyle = '#000'; L.fillRect(0, 0, LW, LH);
-      for (const k of ducks.values()) if (k.live && k.mode === 'fly' && k.slot >= 0) { L.fillStyle = SLOT[k.slot]; L.fillRect(Math.round(k.x - 17), Math.round(k.y - 14), 34, 28); }
-    } else {
+    texts = [];
+    {
       scene(t);
       for (const k of deco) drawDuck(k, t);
       for (const k of ducks.values()) drawDuck(k, t);
@@ -363,7 +362,7 @@
       feathers = feathers.filter(f => t - f.t < 1.4);
       for (const f of feathers) { const a = t - f.t; L.fillStyle = f.c; L.fillRect(Math.round(f.x + f.vx * a + Math.sin(a * 6 + f.p) * 3), Math.round(f.y + f.vy * a + 20 * a * a), 2, 1); }
       pops = pops.filter(p => t - p.t < 1.3);
-      for (const p of pops) { const a = t - p.t; if (a < 1.1 || Math.floor(t * 12) % 2) ptext(p.s, p.x, p.y - a * 14, p.c, 'center', 8); }
+      for (const p of pops) { const a = t - p.t; if (a < 1.1 || Math.floor(t * 12) % 2) ptext(p.s, p.x, p.y - a * 14, p.c, 'center', 6); }
       if (stage === 'lobby') lobby(t);
       else if (stage === 'countdown') countdown(t);
       else if (stage === 'play' || stage === 'break') { hud(t); if (stage === 'break') roundBreak(t); }
@@ -375,7 +374,8 @@
     g.imageSmoothingEnabled = false;
     g.fillStyle = '#000'; g.fillRect(0, 0, canvas.width, canvas.height);
     g.drawImage(lo, ox, oy, LW * scale, LH * scale);
-    if (stage === 'lobby' && qr && qr.complete && qr.naturalWidth) { g.imageSmoothingEnabled = true; g.drawImage(qr, ox + 212 * scale, oy + 24 * scale, 92 * scale, 92 * scale); }
+    if (stage === 'lobby' && qr && qr.complete && qr.naturalWidth) { g.imageSmoothingEnabled = true; g.drawImage(qr, ox + 213 * scale, oy + 17 * scale, 92 * scale, 92 * scale); }
+    flushText();
   }
   function size() {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -387,6 +387,7 @@
   window.DucksTV = {
     start(c) {
       canvas = c; g = canvas.getContext('2d');
+      if (!fontAsked) { fontAsked = true; try { new FontFace('Press Start 2P', 'url(/fonts/press-start-2p.woff2)').load().then(f => document.fonts.add(f), () => {}); } catch (e) {} }
       lo = document.createElement('canvas'); lo.width = LW; lo.height = LH; L = lo.getContext('2d');
       if (!bg) buildScene();
       size(); addEventListener('resize', size);
@@ -400,13 +401,13 @@
     },
     event(ev) {
       const t = now();
-      if (ev.type === 'duck_flash') { flashUntil = t + FLASH; SFX.shot(); }
+      if (ev.type === 'duck_shot') SFX.shot();
       else if (ev.type === 'duck_hit') {
         const k = ducks.get(ev.duck);
         tally.push(ev.color);
         if (k) {
           k.live = false; k.mode = 'hit'; k.modeAt = t;
-          pops.push({ s: `${ev.name.slice(0, 8).toUpperCase()} +${ev.pts}`, x: k.x, y: k.y - 16, c: ev.color, t });
+          pops.push({ s: `${ev.name.slice(0, 8).toUpperCase()} +${ev.pts}`, x: k.x, y: Math.max(20, k.y - 30), c: ev.color, t });
           for (let i = 0; i < 8; i++) feathers.push({ x: k.x, y: k.y, vx: (Math.random() - 0.5) * 40, vy: -10 - Math.random() * 20, t, p: Math.random() * 6, c: i % 2 ? '#ffffff' : (k.gold ? '#ffd23a' : PLUMES[k.plume].b) });
         }
         SFX.hit(); if (ev.gold) SFX.gold();
@@ -415,7 +416,7 @@
         else if (ev.kind === 'escape') {
           tally.push('away');
           const k = ducks.get(ev.duck);
-          if (k && k.mode === 'fly') { k.live = false; k.mode = 'escape'; pops.push({ s: 'FLEW AWAY', x: k.x, y: Math.max(20, k.y - 14), c: '#ffb3b3', t }); }
+          if (k && k.mode === 'fly') { k.live = false; k.mode = 'escape'; pops.push({ s: 'FLEW AWAY', x: k.x, y: Math.max(20, k.y - 28), c: '#ffb3b3', t }); }
           SFX.escape();
         } else if (ev.kind === 'round') { tally = []; SFX.count(true); SFX.round(); }
       }

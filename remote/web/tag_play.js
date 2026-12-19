@@ -12,7 +12,7 @@
   let view = null, api = null, me = null, myId = null, gotAt = 0, raf = 0, panelKey = '', wakeLock = null;
   let ammo = MAX_AMMO, reloadAt = 0, lastFire = 0, recoil = 0, shake = 0, dmg = 0, beams = [], sparks = [], pops = [], feed = [], hitMark = 0, hitKo = false, dents = [], holes = [], streaks = [];
   let lastBeep = -1;
-  let DUCK = false, builtDuck = null;   // Pixel Ducks reuses this whole screen: same gun, no people, reads the TV's flash instead
+  let DUCK = false, builtDuck = null;   // Pixel Ducks reuses this whole screen: same gun, no people, reads the ring colour round each duck instead
   const now = () => performance.now() / 1000;
   const $ = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -262,31 +262,28 @@
     });
     if (ammo === 0) setTimeout(startReload, 250);
   }
-  // ------------------------------------------------------------------ Pixel Ducks: read the TV's flash
-  // On a shot the TV goes black for a moment with a solid colour box on each duck. Sample a small patch of the
-  // camera under the crosshair for about a second and see whether one of the four target colours shows up.
-  const SLOT_HUE = [0, 60, 120, 222], SLOT_NAME = ['red', 'yellow', 'green', 'blue'];
-  let probe = null, probeCtx = null, duckShots = 0;
+  // ------------------------------------------------------------------ Pixel Ducks: read the duck's ring colour
+  // Every flying duck on the TV sits in a glowing ring of its own colour (green, cyan or blue, which the lake scene
+  // never uses). On a shot, look at a small patch of the camera under the crosshair for a few frames and report
+  // which ring colour fills it; the remote gives that duck to this player.
+  const SLOT_HUE = [130, 188, 228];
+  let probe = null, probeCtx = null;
   function patch() {
     const vw = video.videoWidth, vh = video.videoHeight;
     if (!vw || !vh) return null;
     if (!probe) { probe = document.createElement('canvas'); probe.width = probe.height = 16; probeCtx = probe.getContext('2d', { willReadFrequently: true }); }
     const side = Math.max(8, Math.min(vw, vh) * 0.07);
     probeCtx.drawImage(video, vw / 2 - side / 2, vh / 2 - side / 2, side, side, 0, 0, 16, 16);
-    const d = probeCtx.getImageData(0, 0, 16, 16).data, counts = [0, 0, 0, 0];
-    let dark = 0, R = 0, G = 0, B = 0;
+    const d = probeCtx.getImageData(0, 0, 16, 16).data, counts = [0, 0, 0];
     for (let i = 0; i < d.length; i += 4) {
       const r = d[i], g2 = d[i + 1], b = d[i + 2], mx = Math.max(r, g2, b), mn = Math.min(r, g2, b);
-      R += r; G += g2; B += b;
-      if (mx < 46) { dark++; continue; }
-      const sat = (mx - mn) / mx;
-      if (sat < 0.4 || mx < 80) continue;
+      if (mx < 100 || (mx - mn) / mx < 0.42) continue;
       let h = mx === r ? ((g2 - b) / (mx - mn)) % 6 : mx === g2 ? (b - r) / (mx - mn) + 2 : (r - g2) / (mx - mn) + 4;
       h = (h * 60 + 360) % 360;
-      for (let k = 0; k < 4; k++) { const dh = Math.min(Math.abs(h - SLOT_HUE[k]), 360 - Math.abs(h - SLOT_HUE[k])); if (dh < 28) { counts[k]++; break; } }
+      for (let k = 0; k < 3; k++) { const dh = Math.min(Math.abs(h - SLOT_HUE[k]), 360 - Math.abs(h - SLOT_HUE[k])); if (dh < 22) { counts[k]++; break; } }
     }
-    const n = 256, best = counts.indexOf(Math.max(...counts));
-    return { slot: counts[best] >= n * 0.35 ? best : -1, share: counts[best] / n, dark: dark / n, rgb: [R / n, G / n, B / n] };
+    const best = counts.indexOf(Math.max(...counts));
+    return { slot: counts[best] >= 256 * 0.2 ? best : -1, share: counts[best] / 256 };
   }
   function duckFire(t, practice) {
     const hx = W / 2 + (Math.random() - 0.5) * 8, hy = H / 2 + (Math.random() - 0.5) * 8;
@@ -294,39 +291,29 @@
     beams.push({ t, to: [W / 2, H / 2], col: '#fff', hit: false });
     TagFX.sfx.gun(); buzz(18); wantLandscape();
     if (ammo === 0) setTimeout(practice ? () => { ammo = MAX_AMMO; TagFX.sfx.reload(); } : startReload, 300);
-    if (practice) { pop('Ducks fly when the host starts', '#ffd54d', 0.8); return; }
-    const base = patch(), shotNo = ++duckShots;
-    const req = api.post('ducks/shot', {});
-    const seen = [0, 0, 0, 0], end = t + 1.15;
-    let darkFrames = 0, done = false, lastTime = -1;
-    const finish = (slot) => {
+    // look at the next few camera frames (about a tenth of a second) and vote
+    const votes = [0, 0, 0];
+    let frames = 0, lastTime = -1, done = false;
+    const send = slot => {
       if (done) return; done = true;
-      if (slot < 0) { if (shotNo === duckShots) pop(darkFrames >= 2 ? 'MISS' : 'AIM AT THE TV', darkFrames >= 2 ? '#ffffff' : '#ffd54d', darkFrames >= 2 ? 1 : 0.8); return; }
-      req.then(j => j && j.ok ? api.post('ducks/hit', { shot: j.shot, slot }) : null).then(j => {
-        if (!j) return;
+      if (practice) { pop(slot >= 0 ? 'ON TARGET' : 'NO DUCK THERE', slot >= 0 ? '#7CFC9A' : '#cfe6f2', 0.9); return; }
+      api.post('ducks/shot', { slot }).then(j => {
+        if (!j || !j.ok) return;
         if (j.hit) {
           hitMark = now(); hitKo = !!j.gold; TagFX.sfx.hit(); buzz(j.gold ? [30, 40, 60] : 35); addHole(hx, hy, !!j.gold);
           pop(j.gold ? 'GOLDEN DUCK! +2' : 'DUCK! +1', j.gold ? '#ffe14d' : '#ffffff', j.gold ? 1.5 : 1.2);
-        } else pop(j.why === 'gone' ? 'TOO LATE' : 'MISS', '#cfe6f2', 0.9);
+        } else pop('MISS', '#cfe6f2', 0.9);
       });
     };
     const look = () => {
       if (done || !root) return;
-      const tt = now();
-      if (tt > end) return finish(seen.indexOf(Math.max(...seen)) >= 0 && Math.max(...seen) >= 1 ? seen.indexOf(Math.max(...seen)) : -1);
       const ct = video.currentTime;
-      if (ct !== lastTime) {   // only new camera frames
-        lastTime = ct;
+      if (ct !== lastTime) {
+        lastTime = ct; frames++;
         const p = patch();
-        if (p) {
-          const moved = base ? Math.hypot(p.rgb[0] - base.rgb[0], p.rgb[1] - base.rgb[1], p.rgb[2] - base.rgb[2]) : 99;
-          if (p.dark > 0.55) darkFrames++;
-          if (p.slot >= 0 && (moved > 45 || (base && base.slot !== p.slot))) {
-            seen[p.slot] += p.share >= 0.6 ? 2 : 1;
-            if (seen[p.slot] >= 2) return finish(p.slot);
-          }
-        }
+        if (p && p.slot >= 0) { votes[p.slot] += p.share >= 0.4 ? 2 : 1; if (votes[p.slot] >= 2) return send(p.slot); }
       }
+      if (frames >= 4 || now() - t > 0.25) { const m = Math.max(...votes); return send(m > 0 ? votes.indexOf(m) : -1); }
       if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(look); else requestAnimationFrame(look);
     };
     look();
@@ -420,9 +407,9 @@
     return `<h1>PIXEL DUCKS</h1>
       <p>${lvl} · ${t.rounds} rounds · ${t.per_round} ducks each</p>
       <ol><li>Sit where you can see the whole TV.</li><li>Point your phone at a duck and <b>tap anywhere</b> to shoot. ${MAX_AMMO} shots, then reload.</li>
-      <li>The TV flashes when anyone shoots: that's how your phone sees what it hit.</li><li>Most ducks wins. A golden duck is worth 2.</li></ol>
+      <li>Each duck flies inside a coloured ring: that's how your phone sees which duck it hit.</li><li>Most ducks wins. A golden duck is worth 2.</li></ol>
       ${camState === 'starting' ? '<p>Starting camera…</p>' : `<button class="btn" data-a="cam">${stage === 'lobby' ? 'Turn on the camera' : 'Turn on camera to play'}</button>`}
-      <p>Tip: turn the TV brightness up and keep the room lights as they are during the game.</p>`;
+      <p>Tip: turn the TV brightness up. In the lobby, practise on the ducks flying past.</p>`;
   }
 
   // ------------------------------------------------------------------ drawing

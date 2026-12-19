@@ -330,7 +330,7 @@ GAMES = Games()
 PLAYER_POSTS = {"/api/game/join", "/api/game/leave", "/api/game/guess", "/api/game/answer",
                 "/api/game/draw", "/api/game/draw/edit", "/api/game/race/input", "/api/game/race/action", "/api/game/boat/toot",
                 "/api/game/tug/tap", "/api/game/tug/team", "/api/game/tug/rename", "/api/game/tag/shot", "/api/game/tag/look",
-                "/api/game/ducks/shot", "/api/game/ducks/hit"}
+                "/api/game/ducks/shot"}
 # what only the TV (or this phone) may POST: the race engine runs on the TV and reports back
 TV_POSTS = {"/api/game/race/hud", "/api/game/race/result", "/api/game/boat/hud", "/api/game/boat/result"}
 
@@ -511,6 +511,8 @@ class Handler(BaseHTTPRequestHandler):
                     "/tag_play.js", "/tag_body.js", "/tag_tv.js", "/tag_fx.js", "/ducks_tv.js", "/vendor/cv.js", "/vendor/aruco.js"):
             with open(os.path.join(HERE, "web", path[1:]), "rb") as f:
                 return self.send(200, f.read(), "text/javascript")
+        if path == "/fonts/press-start-2p.woff2":
+            return self.send_file(os.path.join(HERE, "web", "fonts", "press-start-2p.woff2"), "font/woff2")
         if path == "/api/game/events":
             return self.game_events((query.get("t") or [None])[0])
         if path == "/api/game/qr.svg":
@@ -668,9 +670,7 @@ class Handler(BaseHTTPRequestHandler):
             m = b.get("marker")
             return GAMES.tag_shot(t, None if m is None else int(m), b.get("pid"))
         if action == "ducks/shot":
-            return GAMES.ducks_shot(t)
-        if action == "ducks/hit":
-            return GAMES.ducks_hit(t, str(b.get("shot") or ""), int(b.get("slot", -1)))
+            return GAMES.ducks_shot(t, int(b.get("slot", -1)))
         if action == "tag/look":
             return GAMES.tag_look(t, b.get("look"))
         if action == "boat/toot":
