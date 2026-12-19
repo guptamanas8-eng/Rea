@@ -312,8 +312,10 @@ function raceHud(hd) {
 }
 function ordinal(n) { const s = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
 
+let boatVoice = 0;   // which of the three toot sounds is mine: the TV hands them out in crew order
 function boatHud(hd, myId) {
   if (!hd || !hd.seats) return h('div', { class: 'dim' }, 'Get ready…');
+  const owners = [...new Set(hd.seats.map(s => s.owner))]; if (owners.indexOf(myId) >= 0) boatVoice = owners.indexOf(myId) % 3;
   const mine = hd.seats.filter(s => s.owner === myId), mm = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
   return h('div', {}, h('div', { class: 'racehud' }, h('span', { class: 'pos', style: 'font-size:26px' }, Math.round(hd.progress * 100) + '%'),
       h('span', { class: 'meta' }, 'of the river'), h('span', { class: 'spd' }, `${mm(hd.time)} · ★ ${hd.stars}`)),
@@ -323,7 +325,7 @@ function boatHud(hd, myId) {
 // hold to charge (up to a second), release to toot; the phone plays its own toot too
 let tootAudio = null;
 function phoneToot(p) {
-  if (window.Toot) { window.Toot.play(p, Math.floor(Math.random() * 4)); return; }
+  if (window.Toot) { window.Toot.play(p, boatVoice); return; }
   try {
     tootAudio = tootAudio || new (window.AudioContext || window.webkitAudioContext)();
     const a = tootAudio, t0 = a.currentTime, dur = 0.15 + p * 0.45, base = 80 + Math.random() * 40;
@@ -337,17 +339,20 @@ function phoneToot(p) {
 }
 function tootButton(text, seat, color) {
   const fill = h('div', { class: 'fill' }), b = h('button', { class: 'toot', style: 'background:' + color }, fill, h('span', {}, text));
-  let t0 = 0, timer = null;
+  let t0 = 0, timer = null, press = 0;
   const lbl = b.lastChild;
   const grow = () => { const p = Math.min(1, (performance.now() - t0) / 1000); fill.style.height = (p * 100) + '%';
     if (p >= 1 && !b.classList.contains('mega')) { b.classList.add('mega'); lbl.textContent = 'MEGA!'; buzz(40); }
     if (t0) timer = requestAnimationFrame(grow); };
-  b.onpointerdown = e => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch (err) {} t0 = performance.now(); buzz(10); grow(); };
+  // how hard: how long you hold it, or how firmly you press on screens that can tell
+  const firm = e => (e.pointerType === 'touch' && e.pressure > 0 && e.pressure !== 0.5 && e.pressure !== 1) ? e.pressure : 0;
+  b.onpointerdown = e => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch (err) {} t0 = performance.now(); press = firm(e); buzz(10); grow(); };
+  b.onpointermove = e => { if (t0) press = Math.max(press, firm(e)); };
   const release = () => {
     if (!t0) return;
-    const p = Math.min(1, (performance.now() - t0) / 1000); t0 = 0; cancelAnimationFrame(timer); fill.style.height = '0';
+    const p = Math.max(Math.min(1, (performance.now() - t0) / 1000), Math.min(0.9, press)); t0 = 0; cancelAnimationFrame(timer); fill.style.height = '0';
     b.classList.remove('mega'); lbl.textContent = text;
-    if (p >= 1 && window.Toot && window.Toot.mega) window.Toot.mega(0); else phoneToot(Math.max(0.25, p)); buzz(30 + p * 120); post('boat/toot', { seat, power: Math.max(0.25, p) });
+    if (p >= 1 && window.Toot && window.Toot.mega) window.Toot.mega(boatVoice); else phoneToot(Math.max(0.25, p)); buzz(30 + p * 120); post('boat/toot', { seat, power: Math.max(0.25, p) });
   };
   b.onpointerup = release; b.onpointercancel = release; b.oncontextmenu = e => e.preventDefault();
   return b;

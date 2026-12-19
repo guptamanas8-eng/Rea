@@ -29,7 +29,7 @@
     course = {
       length,
       cx: (y) => W / 2 + waves.reduce((s, w) => s + w.a * Math.sin(y * w.f + w.p), 0) * clamp(-y / 600, 0, 1),
-      width: (y) => clamp(340 + wwaves.reduce((s, w) => s + w.a * Math.sin(y * w.f + w.p), 0), 220, 460),
+      width: (y) => clamp(540 + wwaves.reduce((s, w) => s + w.a * Math.sin(y * w.f + w.p), 0), 440, 660),   // roomy: the raft is about a fifth of it
     };
     items = [];
     let lastSweep = 0;
@@ -62,7 +62,8 @@
     const n = crew.length === 1 ? 2 : crew.length, rim = RAFT_R - 11;
     seats = layouts[n].map((deg, i) => {
       const owner = crew.length === 1 ? crew[0] : crew[i], a = deg * Math.PI / 180;
-      return { x: Math.round(Math.sin(a) * rim), y: Math.round(-Math.cos(a) * rim), ang: a, owner, gas: 1, puff: 0, color: owner.color, botT: 1 + i * 0.3,
+      return { x: Math.round(Math.sin(a) * rim), y: Math.round(-Math.cos(a) * rim), ang: a, owner, gas: 1, puff: 0, pow: 0, color: owner.color, botT: 1 + i * 0.3,
+        voice: crew.indexOf(owner) % 3,   // each player's own toot sound (toot.js), repeating after three
         last: -9, label: crew.length === 1 ? (i === 0 ? 'L' : 'R') : owner.name };
     });
     boat = { x: course.cx(-80), y: -80, a: 0, vx: 0, vy: 0, w: 0 };
@@ -87,22 +88,26 @@
     // torque from where the seat sits: r × F with F along the raft's forward axis (a mega toot is mostly a dash)
     const c = Math.cos(boat.a), sn = Math.sin(boat.a), rx = s.x * c - s.y * sn, ry = s.x * sn + s.y * c;
     boat.w += (rx * fy * j - ry * fx * j) / INERTIA * (mega ? 0.08 : 0.42);   // seats sit wide on the rim, so a gentler turn per toot
-    s.puff = mega ? 0.7 : 0.35;
-    // the cloud leaves from the critter's back, out and behind the raft
-    const ox = Math.sin(s.ang), oy = -Math.cos(s.ang), [wx, wy] = toWorld(ox * (RAFT_R + 4), oy * (RAFT_R + 4) + 10);
-    const wox = ox * c - oy * sn, woy = ox * sn + oy * c;
-    for (let i = 0; i < 5 + p * 9; i++) puffs.push({ x: wx + rand(-8, 8), y: wy + rand(-8, 8), vx: -fx * rand(50, 120) + wox * rand(10, 40) + rand(-20, 20),
-      vy: -fy * rand(50, 120) + woy * rand(10, 40) + rand(-20, 20), r: rand(10, 17) + p * 16, t: 0, life: rand(1.3, 2.1), col: 0 });
+    s.puff = mega ? 0.8 : 0.15 + 0.5 * p; s.pow = mega ? 1 : p;   // the critter squashes harder on a harder toot
+    // the cloud shoots out of the critter's back, away from the raft: a soft toot is a little yellow puff,
+    // a hard one a big lime cloud with a jet of smaller puffs
+    const ox = Math.sin(s.ang), oy = -Math.cos(s.ang), [wx, wy] = toWorld(ox * (RAFT_R + 16), oy * (RAFT_R + 16) + 6);
+    const wox = ox * c - oy * sn, woy = ox * sn + oy * c, out = 0.5 + p;
+    puffs.push({ x: wx, y: wy, vx: wox * 70 * out - fx * 40, vy: woy * 70 * out - fy * 40, r: 8 + p * 30, t: 0, life: 0.9 + p * 1.1, col: 0, pow: p });
+    for (let i = 0; i < 2 + p * 10; i++) puffs.push({ x: wx + rand(-6, 6), y: wy + rand(-6, 6),
+      vx: wox * rand(60, 160) * out - fx * rand(20, 70) + rand(-25, 25), vy: woy * rand(60, 160) * out - fy * rand(20, 70) + rand(-25, 25),
+      r: rand(4, 9) + p * rand(6, 16), t: 0, life: rand(0.6, 1.0) + p * rand(0.4, 0.9), col: 0, pow: p });
     wakes.push({ x: boat.x, y: boat.y, t: 0, big: p });
     if (mega) {
       // MEGA TOOT: a ring of gas bursts out, the screen flashes and shakes, the raft rockets forward
       for (let i = 0; i < 26; i++) { const a = i / 26 * Math.PI * 2, v = rand(140, 230);
-        puffs.push({ x: boat.x + Math.cos(a) * 40, y: boat.y + Math.sin(a) * 40, vx: Math.cos(a) * v - fx * 60, vy: Math.sin(a) * v - fy * 60, r: rand(14, 22), t: 0, life: rand(1.0, 1.6), col: 1 }); }
+        puffs.push({ x: boat.x + Math.cos(a) * 64, y: boat.y + Math.sin(a) * 64, vx: Math.cos(a) * v - fx * 60, vy: Math.sin(a) * v - fy * 60, r: rand(16, 26), t: 0, life: rand(1.0, 1.6), col: 1, pow: 1 }); }
       efx.flash = 1; efx.shake = 0.7; efx.megas.push({ x: boat.x, y: boat.y, t: 0, color: s.color });
       texts.push({ text: 'MEGA TOOT!', x: boat.x, y: boat.y - 30, t: 0, color: '#d4ff3a', big: true });
     } else if (synced && Math.random() < 0.5) texts.push({ text: 'IN SYNC!', x: boat.x, y: boat.y - 20, t: 0, color: '#7df9ff' });
     else if (p > 0.75) texts.push({ text: pick(['PFFFT!', 'BRRAP!', 'TOOT!', 'PRRRT!']), x: wx, y: wy + 20, t: 0, color: s.color });
-    if (mega) playMega(seatIndex); else playToot(p, seatIndex);
+    else if (p < 0.4 && Math.random() < 0.5) texts.push({ text: pick(['pff', 'fft', 'pip']), x: wx, y: wy + 10, t: 0, color: s.color });
+    if (mega) playMega(s.voice); else playToot(p, s.voice);
   }
   const pick = (a) => a[Math.floor(Math.random() * a.length)];
   function say(text, x, color) { texts.push({ text, x: boat.x + x, y: boat.y - 70, t: 0, color: color || '#fff' }); }
@@ -313,7 +318,8 @@
     drawBoat(boat.x, boat.y - top);
     for (const p of puffs) {
       const a = 1 - p.t / p.life, rr = p.r * (1 + p.t * 0.9), y = p.y - top;
-      ctx.fillStyle = p.col ? `rgba(220,255,90,${0.75 * a})` : `rgba(130,214,40,${0.8 * a})`; ctx.beginPath(); ctx.arc(p.x, y, rr, 0, 7); ctx.fill();
+      const pw = p.pow == null ? 0.6 : p.pow;   // soft: yellow, hard: lime
+      ctx.fillStyle = p.col ? `rgba(220,255,90,${0.75 * a})` : `rgba(${Math.round(255 - 110 * pw)},${Math.round(225 - 5 * pw)},${Math.round(70 - 30 * pw)},${0.8 * a})`; ctx.beginPath(); ctx.arc(p.x, y, rr, 0, 7); ctx.fill();
       ctx.fillStyle = `rgba(215,255,150,${0.6 * a})`; ctx.beginPath(); ctx.arc(p.x - rr * 0.3, y - rr * 0.3, rr * 0.45, 0, 7); ctx.fill();
     }
     for (const t of texts) { ctx.globalAlpha = 1 - t.t / 1.3; label(t.text, t.x, t.y - top - t.t * 40, t.big ? 40 : 22, t.color, 'center'); ctx.globalAlpha = 1; }

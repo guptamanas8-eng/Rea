@@ -2,10 +2,40 @@
 // A real one is a buzzing flap: a train of pulses whose rate wobbles and drifts, coloured by a couple
 // of body resonances, with breathy noise, stutters and sometimes a wet sputter at the end. Each call
 // builds a fresh random variation, so no two sound alike. window.Toot.play(power 0..1, voice 0..7).
+// Players' own voices are three recorded toots (web/sfx/): player 1 gets the first, 2 the second, 3 the
+// third, then it repeats. How hard the toot is sets how much of it plays, how loud and how deep it is.
+// The synth fills in until the recordings have loaded.
 (function () {
   'use strict';
   const SR = 22050;
   let ac = null;
+  const SAMPLES = ['/sfx/fart_big.mp3', '/sfx/fart_squeak.mp3', '/sfx/fart_muffled.mp3'], bufs = [];
+  let loading = false;
+  function loadSamples() {
+    if (loading) return; loading = true;
+    const a = context();
+    SAMPLES.forEach((u, i) => fetch(u).then(r => r.arrayBuffer())
+      .then(d => new Promise((res, rej) => a.decodeAudioData(d, res, rej))).then(b => { bufs[i] = b; }).catch(() => {}));
+  }
+  function playSample(power, voice, mega) {
+    const buf = bufs[((voice || 0) % SAMPLES.length + SAMPLES.length) % SAMPLES.length];
+    if (!buf) return false;
+    const a = context(), t0 = a.currentTime, R = Math.random;
+    const rate = mega ? 0.82 : (1.2 - 0.32 * power) * (0.95 + R() * 0.1);     // soft: shorter and higher, hard: deep
+    const short = buf.duration < 1;
+    const len = buf.duration * (mega ? 1 : Math.max(short ? 0.55 : 0.28, 0.25 + 0.75 * power)) / rate;
+    const src = a.createBufferSource(), g = a.createGain();
+    src.buffer = buf; src.playbackRate.value = rate;
+    const vol = mega ? 1 : 0.35 + 0.65 * power;
+    g.gain.setValueAtTime(vol, t0); g.gain.setValueAtTime(vol, t0 + Math.max(0.01, len - 0.07)); g.gain.linearRampToValueAtTime(0.0001, t0 + len);
+    src.connect(g); g.connect(a.destination); src.start(t0); src.stop(t0 + len + 0.02);
+    if (mega) {   // a second, lower copy under it for the big rumble
+      const s2 = a.createBufferSource(), g2 = a.createGain(), lp = a.createBiquadFilter();
+      s2.buffer = buf; s2.playbackRate.value = 0.6; lp.type = 'lowpass'; lp.frequency.value = 400; g2.gain.value = 0.7;
+      s2.connect(lp); lp.connect(g2); g2.connect(a.destination); s2.start(t0); s2.stop(t0 + buf.duration / 0.6);
+    }
+    return true;
+  }
 
   function context() {
     if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)();
@@ -78,6 +108,8 @@
     mega(voice) { return this.play(1, voice, 'mega'); },
     play(power, voice, force) {
       try {
+        loadSamples();
+        if (playSample(Math.max(0, Math.min(1, power)), voice, force === 'mega')) return 'voice';
         const a = context(), s = synth(Math.max(0, Math.min(1, power)), voice || 0, force);
         const buf = a.createBuffer(1, s.data.length, SR);
         buf.getChannelData(0).set(s.data);
@@ -87,7 +119,7 @@
         return s.kind;
       } catch (e) { return null; }   // no audio on this device
     },
-    unlock() { try { context(); } catch (e) {} },
+    unlock() { try { context(); loadSamples(); } catch (e) {} },
     _synth: synth,
   };
 })();

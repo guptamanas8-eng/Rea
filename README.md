@@ -147,13 +147,15 @@ Party games, with everyone's phone as the controller. Players need nothing insta
   and stars for points, and dodge rocks, drifting logs, whirlpools, bouncy mushroom bumpers, swinging spiked bars and
   the spiky rails along the banks. A solo
   player gets both seats (left and right buttons). The whole crew shares one score from speed and stars. Toot sounds
-  play on the TV and on each phone. An original game inspired by co-op "steer it together" party games.
+  play on the TV and on each phone. Each player has their own recorded toot (`remote/web/sfx/`: a big wet one, a
+  squeak and a muffled one, repeating from the fourth player). How hard you toot (how long you hold, or how firmly
+  you press on phones that report it) sets how long, loud and deep it is and the cloud: a soft toot is a little
+  yellow puff, a hard one a big lime cloud. An original game inspired by co-op "steer it together" party games.
   **Playing alone:** join on your own phone (you get LEFT and RIGHT toots), and/or add 1–3 **computer crewmates**
   in the Games tab, who toot from their seats to help steer. The first player can also toot with the **TV remote**:
   hold ◀, ▶ or ▲ (all your seats) to charge and let go to toot.
   Toot Boat draws in 3D (three.js, bundled in `remote/web/vendor/` under its MIT licence) when the TV supports WebGL,
-  and falls back to the flat top-down view when it doesn't. Toot sounds are synthesised fresh each time
-  (`remote/web/toot.js`): squeakers, rumblers, wet sputters and more, all procedural, no recordings.
+  and falls back to the flat top-down view when it doesn't. Until the recordings load, toots are synthesised (`remote/web/toot.js`).
 - **Tug of War** (2–6 players, 1–3 a side): two teams with names you choose (in the Games tab, or any player renames
   their own team in the lobby). Players pick a side on their phone and everyone's name shows in the arena. Tap the big
   PULL button as fast as you can; the first team to drag the yellow marker over their own white line wins the round,

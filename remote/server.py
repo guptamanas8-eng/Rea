@@ -495,6 +495,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.page("game_tv.html" if query.get("view") == ["game"] else "board.html")
         if path == "/play":
             return self.page("play.html")
+        if path in ("/sfx/fart_big.mp3", "/sfx/fart_squeak.mp3", "/sfx/fart_muffled.mp3"):
+            return self.send_file(os.path.join(HERE, "web", path[1:]), "audio/mpeg")
         if path.startswith("/mp/") and path[4:] in MP_FILES:
             return self.send_file(os.path.join(MP_DIR, path[4:]), MP_FILES[path[4:]])
         if path == "/api/game/mp":

@@ -55,7 +55,7 @@ function buildTerrain(course) {
   }
   const wg = new THREE.BufferGeometry();
   wg.setAttribute('position', new THREE.Float32BufferAttribute(wp, 3)); wg.setIndex(wi); wg.computeVertexNormals();
-  scene.add(new THREE.Mesh(wg, new THREE.MeshPhongMaterial({ color: '#1e9bff', specular: '#e0f6ff', shininess: 80, transparent: true, opacity: 0.9 })));
+  scene.add(new THREE.Mesh(wg, new THREE.MeshPhongMaterial({ color: '#1fc8f2', specular: '#ffffff', shininess: 90, transparent: true, opacity: 0.93 })));
 
   // candy rails along both banks, white spikes pointing into the river
   const segs = [];
@@ -220,9 +220,9 @@ function buildBoat(seats) {
     return { g, body, r, s };
   });
   // toot clouds: chunky, bright, slightly glowing blobs
-  const blob = new THREE.IcosahedronGeometry(1, 1);
+  const blob = new THREE.IcosahedronGeometry(1, 2);   // round, puffy clouds
   for (let i = 0; i < 140; i++) {
-    const p = new THREE.Mesh(blob, new THREE.MeshLambertMaterial({ color: '#8fe03a', emissive: '#3d7a00', transparent: true, opacity: 0.85, depthWrite: false, flatShading: true }));
+    const p = new THREE.Mesh(blob, new THREE.MeshLambertMaterial({ color: '#8fe03a', emissive: '#3d7a00', transparent: true, opacity: 0.85, depthWrite: false }));
     p.visible = false; p.rotation.set(Math.random() * 6, Math.random() * 6, 0); scene.add(p); puffMeshes.push(p);
   }
   // rings on the water and the MEGA TOOT shock ring
@@ -258,10 +258,14 @@ function render(time) {
     if (!p) { m.visible = false; return; }
     const k = p.t / p.life, grow = Math.min(1, p.t * 6);   // pops out, swells, fades
     m.visible = true; const sc = p.r * 0.62 * (0.5 + grow * 0.5) * (1 + p.t * 0.45);
-    m.scale.set(sc, sc * 0.85, sc); m.position.set(p.x, 16 + p.t * 42, p.y);
+    m.scale.set(sc, sc * 0.85, sc); m.position.set(p.x, 14 + p.t * (20 + 26 * (p.pow == null ? 0.6 : p.pow)), p.y);
     // fade out anything drifting into the camera so the raft stays visible
-    const near = Math.min(1, Math.max(0, (m.position.distanceTo(camera.position) - 90) / 140));
-    m.material.opacity = 0.88 * (1 - k * k) * near; m.material.color.set(p.col ? '#d4ff3a' : '#8fe03a');
+    const near = Math.min(1, Math.max(0, (m.position.distanceTo(camera.position) - 120) / 160));
+    m.material.opacity = 0.9 * (1 - k * k) * near;
+    // soft toots are small yellow puffs, hard ones big lime clouds
+    const pw = p.pow == null ? 0.6 : p.pow;
+    if (p.col) { m.material.color.set('#d4ff3a'); m.material.emissive.set('#5a7a00'); }
+    else { m.material.color.setRGB(1 - 0.42 * pw, 0.9 + 0.04 * pw, 0.3 - 0.1 * pw); m.material.emissive.setRGB(0.35 - 0.2 * pw, 0.33 + 0.05 * pw, 0); }
   });
   wakeMeshes.forEach((m, i) => {
     const w = st.wakes[st.wakes.length - 1 - i];
@@ -286,12 +290,12 @@ function render(time) {
   // chase camera: behind and above, turning smoothly with the boat
   camHead += wrapAngle(b.a - camHead) * Math.min(1, dt * 2.2);
   const fx = Math.sin(camHead), fz = -Math.cos(camHead);
-  const want = new THREE.Vector3(b.x - fx * 250, 150, b.y - fz * 250);
+  const want = new THREE.Vector3(b.x - fx * 300, 330, b.y - fz * 300);   // high and behind: the raft small, the river wide
   if (!camPos) camPos = want.clone(); else camPos.lerp(want, Math.min(1, dt * 3));
   const shk = st.fx.shake * 22;
   camera.position.set(camPos.x + (Math.random() - 0.5) * shk, camPos.y + (Math.random() - 0.5) * shk, camPos.z);
-  camera.fov = 55 + st.fx.flash * 10; camera.updateProjectionMatrix();   // a punch-in kick on a MEGA TOOT
-  camera.lookAt(b.x + fx * 140, 0, b.y + fz * 140);
+  camera.fov = 52 + st.fx.flash * 10; camera.updateProjectionMatrix();   // a punch-in kick on a MEGA TOOT
+  camera.lookAt(b.x + fx * 170, 0, b.y + fz * 170);
   renderer.render(scene, camera);
 }
 
