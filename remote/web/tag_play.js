@@ -1,7 +1,7 @@
 // Neon Tag, phone side: the camera is your blaster. It finds the people in view (TagBody, tag_body.js),
 // tells who is who from the outfit each player scanned in the lobby, and when someone is under the
 // crosshair the sights lock on; a trigger pull tells the server who was hit. Everything on screen is
-// drawn here: AR outlines that follow each body, the beam, the blaster, hit markers, damage, shields,
+// drawn here: the name of whoever is under the crosshair, the pistol, muzzle flash, hit dents, damage, shields,
 // respawn. Works in Chrome on Android and Safari on iPhone.
 (function () {
   'use strict';
@@ -10,7 +10,7 @@
   let det = null, cropCv, cropCtx, lastDet = 0, lastAr = 0, markers = [], tracks = [], lock = null, lockSeen = 0, lockSound = 0;
   let facing = 'environment', scanning = false, scanSigs = [], scanAt = 0, bodyMsg = '';
   let view = null, api = null, me = null, myId = null, gotAt = 0, raf = 0, panelKey = '', wakeLock = null;
-  let ammo = MAX_AMMO, reloadAt = 0, lastFire = 0, recoil = 0, shake = 0, dmg = 0, beams = [], sparks = [], pops = [], feed = [], hitMark = 0, hitKo = false;
+  let ammo = MAX_AMMO, reloadAt = 0, lastFire = 0, recoil = 0, shake = 0, dmg = 0, beams = [], sparks = [], pops = [], feed = [], hitMark = 0, hitKo = false, dents = [];
   let lastBeep = -1;
   const now = () => performance.now() / 1000;
   const $ = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
@@ -223,11 +223,11 @@
     ammo--; lastFire = t; recoil = 1; shake = Math.max(shake, 0.25);
     const col = me.color || '#00e5ff';
     beams.push({ t, to: [W / 2, H / 2], col, hit: !!(body.pid || body.marker) });
-    for (let i = 0; i < (target ? 16 : 6); i++) { const a = Math.random() * 6.3, v = 120 + Math.random() * 380;
-      sparks.push({ x: W / 2, y: H / 2, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t, life: 0.25 + Math.random() * 0.3, col }); }
+    for (let i = 0; i < (target ? 14 : 0); i++) { const a = Math.random() * 6.3, v = 120 + Math.random() * 380;
+      sparks.push({ x: W / 2, y: H / 2, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t, life: 0.25 + Math.random() * 0.3, col: '#ffd27a' }); }
     TagFX.sfx.laser(1); buzz(18);
     if (practice) {   // lobby: no server, just show what you'd have hit
-      if (body.pid) { const w = others().find(r => r.id === body.pid); hitMark = t; hitKo = false; TagFX.sfx.hit(); pop(`Would hit ${w ? w.name : '?'}`, '#fff', 0.9); }
+      if (body.pid) { const w = others().find(r => r.id === body.pid); hitMark = t; hitKo = false; TagFX.sfx.hit(); dents.push(makeDent(W / 2, H / 2, 44, 1.2)); pop(`Would hit ${w ? w.name : '?'}`, '#fff', 0.9); }
       if (ammo === 0) setTimeout(() => { ammo = MAX_AMMO; TagFX.sfx.reload(); }, 600);
       return;
     }
@@ -235,6 +235,7 @@
       if (!j) return;
       if (j.hit) {
         hitMark = now(); hitKo = !!j.ko; TagFX.sfx.hit(); buzz(j.ko ? [30, 40, 60] : 35);
+        if (!j.drone) dents.push(makeDent(W / 2 + (Math.random() - 0.5) * 16, H / 2 + (Math.random() - 0.5) * 16, j.ko ? 70 : 44, 1.2));
         if (j.drone) pop(j.drone === 'shield' ? '+SHIELD' : j.drone === 'overcharge' ? 'OVERCHARGE!' : '+80 BONUS', '#ffe14d', 1.4);
         else if (j.ko) { TagFX.sfx.ko(); pop(j.out ? `${j.name} IS OUT!` : `TAGGED ${j.name}!`, '#ff3b6b', 1.6); pop('+60', '#fff', 1); }
         else pop('+10', '#fff', 0.8);
@@ -254,6 +255,7 @@
       feed.push({ t: now(), text: `${ev.by_name} ⚡ ${ev.to_name}`, ko: ev.ko }); feed = feed.slice(-4);
       if (ev.to === myId) {
         dmg = 1; shake = Math.max(shake, ev.ko ? 1 : 0.6); buzz(ev.ko ? [80, 60, 200] : 70);
+        dents.push(makeDent(W * (0.2 + Math.random() * 0.6), H * (0.2 + Math.random() * 0.5), Math.min(W, H) * (ev.ko ? 0.42 : 0.3), 1.6, true));   // you got hit: the screen cracks
         if (ev.ko) { TagFX.sfx.damage(); TagFX.sfx.down(); } else { TagFX.sfx.damage(); pop(`HIT BY ${ev.by_name}`, '#ff3b6b', 0.9); }
       }
     } else if (ev.type === 'tag_fx') {
@@ -342,49 +344,31 @@
     const sx = (Math.random() - 0.5) * shake * 10, sy = (Math.random() - 0.5) * shake * 10;
     g.save(); g.translate(sx, sy);
     if (scanning) { drawScan(t); g.restore(); return; }
-    // every person in view: a thin neon skeleton, corner brackets, name and health
+    // no outlines on people: only the crosshair turns red, with the name and health of whoever it's on
     const fresh = t - lastDet < 0.4;
-    for (const k of fresh ? tracks : []) {
-      const w = k.who, ally = isAlly(w), isLock = lock && lock.kind === 'person' && lock.tr === k;
-      const col = ally ? '#7CFC9A' : isLock ? '#ff2d55' : w ? w.color || '#fff' : 'rgba(255,255,255,.75)';
-      g.strokeStyle = col; g.lineWidth = isLock ? 2.5 : 1.5; g.globalAlpha = isLock ? 0.9 : 0.55; g.lineCap = 'round'; g.shadowColor = col; g.shadowBlur = 8;
-      for (const [a, b] of TagBody.BONES) {
-        const p = k.sp[a], q = k.sp[b]; if (p[2] < 0.45 || q[2] < 0.45) continue;
-        g.beginPath(); g.moveTo(p[0], p[1]); g.lineTo(q[0], q[1]); g.stroke();
-      }
-      g.globalAlpha = 1; g.shadowBlur = 0;
-      const [x0, y0, x1, y1] = k.box, bx = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
-      brackets(bx, k.x, k.y, isLock ? 1.02 + Math.sin(t * 20) * 0.015 : 1.06, col, isLock ? 3.5 : 2);
-      if (isLock && !ally) { g.fillStyle = 'rgba(255,45,85,.08)'; g.fillRect(x0, y0, x1 - x0, y1 - y0); }
-      const label = w ? (ally ? 'ALLY · ' : '') + w.name + (k.sure ? '' : '?') : '?';
-      const ly = Math.max(16, y0 - 26);
-      text(label, k.x, ly, 15, isLock ? '#fff' : col, 'center', 800, isLock ? '#ff2d55' : 'rgba(0,0,0,.35)');
-      if (w && w.hp != null) bar(k.x - 34, ly + 12, 68, 6, w.hp / 100, w.down ? '#555' : w.hp > 50 ? '#3dff9a' : w.hp > 25 ? '#ffd54d' : '#ff3b6b', w.shield);
-      if (w && (w.down || w.out)) text(w.out ? 'OUT' : 'DOWN', k.x, k.y, 20, '#bbb', 'center', 900);
+    if (fresh && lock && t - lockSeen < LOCK_HOLD) {
+      if (lock.kind === 'person') {
+        const k = lock.tr, w = k.who, ally = isAlly(w);
+        const label = w ? (ally ? 'ALLY · ' : '') + w.name + (k.sure ? '' : '?') : '?';
+        text(label, cx, cy - 52, 15, '#fff', 'center', 800, ally ? '#2e9e50' : '#ff2d55');
+        if (w && w.hp != null) bar(cx - 34, cy - 38, 68, 6, w.hp / 100, w.down ? '#555' : w.hp > 50 ? '#3dff9a' : w.hp > 25 ? '#ffd54d' : '#ff3b6b', w.shield);
+        if (w && (w.down || w.out)) text(w.out ? 'OUT' : 'DOWN', cx, cy + 46, 16, '#ddd', 'center', 900);
+      } else text(`BONUS: ${lock.mk.drone.kind.toUpperCase()}`, cx, cy - 52, 15, '#fff', 'center', 800, '#c79a00');
     }
-    for (const mk of fresh ? markers : []) {
-      const isLock = lock && lock.kind === 'drone';
-      brackets(mk.pts, mk.x, mk.y, isLock ? 1.25 + Math.sin(t * 20) * 0.04 : 1.45, isLock ? '#ff2d55' : '#ffe14d', isLock ? 3.5 : 2);
-      text(`BONUS: ${mk.drone.kind.toUpperCase()}`, mk.x, Math.min(...mk.pts.map(p => p[1])) - mk.size * 0.35 - 10, 15, '#ffe14d', 'center', 800, isLock ? '#ff2d55' : null);
-    }
-    // beams, sparks
-    const tip = blasterTip();
+    // muzzle flash and sparks where the shot lands
+    beams = beams.filter(b => t - b.t < 0.09);
     g.globalCompositeOperation = 'lighter';
-    beams = beams.filter(b => t - b.t < 0.16);
-    for (const b of beams) {
-      const k = 1 - (t - b.t) / 0.16;
-      beam(tip[0], tip[1], b.to[0], b.to[1], b.col, k);
-      if (k > 0.5) radial(tip[0], tip[1], 70 * k, b.col, 0.9 * k);
-      radial(b.to[0], b.to[1], (b.hit ? 60 : 30) * k, b.hit ? '#ffffff' : b.col, 0.8 * k);
-    }
+    for (const b of beams) flash(t, 1 - (t - b.t) / 0.09);
     sparks = sparks.filter(s => t - s.t < s.life);
     for (const s of sparks) {
       const a = (t - s.t), k = 1 - a / s.life, x = s.x + s.vx * a, y = s.y + s.vy * a + 300 * a * a;
-      g.strokeStyle = s.col; g.globalAlpha = k; g.lineWidth = 2.5; g.beginPath(); g.moveTo(x, y); g.lineTo(x - s.vx * 0.03, y - s.vy * 0.03); g.stroke();
+      g.fillStyle = s.col; g.globalAlpha = k; g.beginPath(); g.arc(x, y, 1.6, 0, 7); g.fill();
     }
     g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+    dents = dents.filter(d => t - d.t < d.life);
+    for (const d of dents) drawDent(d, (t - d.t) / d.life);
     crosshair(cx, cy, t);
-    blaster(t);
+    gun(t);
     g.restore();
     // screen edges: damage, low health, shield, overcharge
     if (me) {
@@ -436,37 +420,140 @@
     }
     g.restore();
   }
-  // the blaster in the bottom-right corner, kicking back on each shot
-  function blasterGeom() { const s = Math.min(W, H) / 400; return { s, x: W * 0.64 + recoil * 8 * s, y: H - 20 * s + recoil * 22 * s }; }
-  function blasterTip() { const b = blasterGeom(); return [b.x - 18 * b.s, b.y - 118 * b.s]; }
-  function blaster(t) {
-    const { s, x, y } = blasterGeom(), col = (me && me.color) || '#00e5ff';
-    g.save(); g.translate(x, y); g.scale(s, s); g.rotate(-0.22 - recoil * 0.08);
-    const metal = g.createLinearGradient(-40, 0, 60, 0); metal.addColorStop(0, '#1b2129'); metal.addColorStop(0.45, '#4a5563'); metal.addColorStop(1, '#151a20');
-    g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = 18;
-    // grip and body
-    g.fillStyle = metal; g.beginPath(); g.moveTo(-10, 40); g.lineTo(46, 40); g.lineTo(52, -30); g.lineTo(34, -96); g.lineTo(-2, -110); g.lineTo(-30, -96); g.lineTo(-34, -20); g.closePath(); g.fill();
-    g.shadowBlur = 0;
-    // barrel
-    const bg = g.createLinearGradient(-30, 0, 10, 0); bg.addColorStop(0, '#2a323c'); bg.addColorStop(0.5, '#8794a3'); bg.addColorStop(1, '#232a33');
-    g.fillStyle = bg; g.beginPath(); g.moveTo(-26, -96); g.lineTo(-6, -96); g.lineTo(-10, -128); g.lineTo(-24, -128); g.closePath(); g.fill();
-    // energy strips in the player's colour
-    const pulse = 0.55 + 0.45 * Math.sin(t * 4) + recoil;
-    g.globalCompositeOperation = 'lighter'; g.shadowColor = col; g.shadowBlur = 16 * pulse;
-    g.fillStyle = col; g.globalAlpha = Math.min(1, 0.5 + pulse * 0.4);
-    g.fillRect(14, -80, 6, 70); g.fillRect(-20, -86, 4, 50);
-    // ammo cells on the side
-    for (let i = 0; i < MAX_AMMO; i++) { g.globalAlpha = i < ammo ? 0.95 : 0.12; g.fillRect(26, -2 - i * 7, 12, 4.5); }
-    g.globalAlpha = 1; g.shadowBlur = 0; g.globalCompositeOperation = 'source-over';
-    g.restore();
+  // ---- the pistol: a small 3D model (centimetres, camera space: x right, y down, z forward), drawn with
+  // perspective so it points at the crosshair, held in a gloved hand; the slide kicks back on each shot
+  let gunF = 1;
+  function P(x, y, z) {
+    const k = recoil, gx = 3.4, gy = 9.0 - k * 0.9, gz = 15 + k * 0.8;
+    const yy = y + gy - (z * 0.07) * k;   // muzzle climbs on recoil
+    const Z = z + gz;
+    return [W / 2 + gunF * (x + gx) / Z, H / 2 + gunF * yy / Z];
   }
-  function beam(x1, y1, x2, y2, col, k) {
-    const ang = Math.atan2(y2 - y1, x2 - x1), nx = -Math.sin(ang), ny = Math.cos(ang);
-    for (const [w0, w1, c, a] of [[22, 8, col, 0.25], [10, 4, col, 0.6], [4, 1.5, '#ffffff', 1]]) {
-      g.fillStyle = c; g.globalAlpha = a * k; g.beginPath();
-      g.moveTo(x1 + nx * w0 / 2, y1 + ny * w0 / 2); g.lineTo(x2 + nx * w1 / 2, y2 + ny * w1 / 2); g.lineTo(x2 - nx * w1 / 2, y2 - ny * w1 / 2); g.lineTo(x1 - nx * w0 / 2, y1 - ny * w0 / 2); g.fill();
+  function face(pts, fill, stroke) {
+    g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath();
+    g.fillStyle = fill; g.fill(); if (stroke) { g.strokeStyle = stroke; g.lineWidth = 1; g.stroke(); }
+  }
+  // a box's three faces that the camera sees (left, top, back)
+  function box(x0, x1, y0, y1, z0, z1, cTop, cSide, cBack, slideBack) {
+    const b = slideBack || 0;
+    face([P(x0, y0, z0 - b), P(x0, y0, z1 - b), P(x0, y1, z1 - b), P(x0, y1, z0 - b)], cSide, 'rgba(255,255,255,.05)');
+    face([P(x0, y0, z0 - b), P(x1, y0, z0 - b), P(x1, y0, z1 - b), P(x0, y0, z1 - b)], cTop, 'rgba(255,255,255,.08)');
+    face([P(x0, y0, z0 - b), P(x1, y0, z0 - b), P(x1, y1, z0 - b), P(x0, y1, z0 - b)], cBack, 'rgba(0,0,0,.4)');
+  }
+  function lin(a, b, c0, c1) { const gr = g.createLinearGradient(a[0], a[1], b[0], b[1]); gr.addColorStop(0, c0); gr.addColorStop(1, c1); return gr; }
+  let gloveTex = null;
+  function glovePattern() {   // a fine leathery grain for the glove
+    if (gloveTex) return gloveTex;
+    const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
+    x.fillStyle = '#3b413b'; x.fillRect(0, 0, 64, 64);
+    for (let i = 0; i < 1100; i++) { const v = 38 + Math.random() * 46; x.fillStyle = `rgba(${v},${v + 3},${v},${0.35 + Math.random() * 0.4})`; x.fillRect(Math.random() * 64, Math.random() * 64, 1.4, 1.4); }
+    return (gloveTex = g.createPattern(c, 'repeat'));
+  }
+  function blob(pts, fill, shade) {   // a smooth closed shape through points, optionally shaded light top-left to dark
+    g.beginPath();
+    const n = pts.length, mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    let m = mid(pts[n - 1], pts[0]); g.moveTo(m[0], m[1]);
+    for (let i = 0; i < n; i++) { const q = mid(pts[i], pts[(i + 1) % n]); g.quadraticCurveTo(pts[i][0], pts[i][1], q[0], q[1]); }
+    g.closePath(); g.fillStyle = fill; g.fill();
+    if (shade) {
+      const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+      const gr = g.createLinearGradient(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys));
+      gr.addColorStop(0, 'rgba(255,255,255,.16)'); gr.addColorStop(0.45, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,.55)');
+      g.fillStyle = gr; g.fill();
     }
+  }
+  function capsule(a, b, r, fill, shade) {
+    g.lineCap = 'round'; g.strokeStyle = fill; g.lineWidth = r * 2; g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+    if (shade) { g.strokeStyle = shade; g.lineWidth = r * 0.7; g.beginPath(); g.moveTo(a[0] - r * 0.25, a[1] - r * 0.45); g.lineTo(b[0] - r * 0.25, b[1] - r * 0.45); g.stroke(); }
+  }
+  function gun(t) {
+    gunF = Math.min(W, H) * 1.05;
+    const sb = recoil * 1.6;   // slide travel on recoil
+    const sc = gunF / 22;      // px per cm near the grip, for glove sizes
+    g.save(); g.shadowColor = 'rgba(0,0,0,.55)'; g.shadowBlur = 24; g.shadowOffsetY = 6;
+    // grip (back strap and left panel), mostly under the hand
+    face([P(-1.3, 1.2, 0.4), P(-1.3, 1.2, 4), P(-1.5, 11, 1.5), P(-1.5, 11, -2.4)], '#1a1c1f');
+    face([P(-1.3, 1.2, 0.4), P(1.3, 1.2, 0.4), P(1.5, 11, -2.4), P(-1.5, 11, -2.4)], '#141618');
+    g.shadowBlur = 0; g.shadowOffsetY = 0;
+    // frame under the slide, and the trigger guard
+    box(-1.15, 1.15, 1.3, 2.5, 3, 17.6, '#202326', lin(P(-1.15, 1.3, 3), P(-1.15, 2.5, 3), '#2a2d31', '#16181b'), '#191b1e');
+    g.strokeStyle = '#1b1d20'; g.lineWidth = Math.max(3, sc * 0.55); g.lineJoin = 'round';
+    g.beginPath(); const tg0 = P(-1.0, 2.5, 4.2), tg1 = P(-1.0, 4.6, 4.6), tg2 = P(-1.0, 4.8, 8.8), tg3 = P(-1.0, 2.5, 9.6);
+    g.moveTo(tg0[0], tg0[1]); g.bezierCurveTo(tg1[0], tg1[1], tg2[0], tg2[1], tg3[0], tg3[1]); g.stroke();
+    // the slide: matte black, lighter on top, with rear serrations
+    box(-1.3, 1.3, -1.6, 1.3, 0, 18.6, lin(P(0, -1.6, 0), P(0, -1.6, 18.6), '#4a4e54', '#2b2e33'),
+      lin(P(-1.3, -1.6, 0), P(-1.3, 1.3, 0), '#34383d', '#17191c'), lin(P(-1.3, -1.6, 0), P(1.3, 1.3, 0), '#2e3236', '#1c1f22'), sb);
+    g.strokeStyle = 'rgba(0,0,0,.55)'; g.lineWidth = 1.2;
+    for (let i = 0; i < 7; i++) { const z = 0.9 + i * 0.42 - sb; const a = P(-1.31, -1.3, z), b = P(-1.31, 1.0, z); g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); }
+    g.strokeStyle = 'rgba(255,255,255,.18)'; g.lineWidth = 1; { const a = P(-1.3, -1.6, 0.2 - sb), b = P(-1.3, -1.6, 18.4 - sb); g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); }
+    // ejection port on top
+    face([P(0.1, -1.61, 6 - sb), P(1.1, -1.61, 6 - sb), P(1.1, -1.61, 9.5 - sb), P(0.1, -1.61, 9.5 - sb)], '#0e0f11');
+    // sights: a notched rear sight and a front post with white dots
+    box(-1.05, 1.05, -2.35, -1.6, 0.4, 1.5, '#3a3e43', '#26292d', '#2a2d31', sb);
+    face([P(-0.3, -2.36, 0.4 - sb), P(0.3, -2.36, 0.4 - sb), P(0.3, -1.85, 0.4 - sb), P(-0.3, -1.85, 0.4 - sb)], '#0b0c0d');
+    const d1 = P(-0.62, -2.05, 0.39 - sb), d2 = P(0.62, -2.05, 0.39 - sb), dr = Math.max(1.2, sc * 0.09);
+    g.fillStyle = '#e9f0e6'; g.beginPath(); g.arc(d1[0], d1[1], dr, 0, 7); g.arc(d2[0], d2[1], dr, 0, 7); g.fill();
+    box(-0.25, 0.25, -2.2, -1.6, 17.4, 18.1, '#3a3e43', '#26292d', '#2a2d31', sb);
+    const d3 = P(0, -1.95, 17.39 - sb); g.fillStyle = '#e9f0e6'; g.beginPath(); g.arc(d3[0], d3[1], dr * 0.7, 0, 7); g.fill();
+    // support hand: palm under the grip, fingers wrapped round the front below the trigger guard
+    const tex = glovePattern();
+    g.save(); g.shadowColor = 'rgba(0,0,0,.55)'; g.shadowBlur = 18;
+    blob([P(-1.4, 4.4, 3.6), P(-4.6, 4.8, 2.8), P(-6.6, 11, 1.2), P(-4, 17, 0), P(-0.8, 13, 1.8)], tex, true);
+    g.restore();
+    for (let i = 0; i < 3; i++) {
+      const y = 5.0 + i * 1.55, a = P(-1.5, y, 3.7 - i * 0.25), b = P(-4.2, y + 0.5, 2.8 - i * 0.2);
+      capsule(a, b, sc * 0.55, '#262a26'); capsule(a, b, sc * 0.49, tex, 'rgba(255,255,255,.1)');
+      const kn = P(-1.6, y, 3.75 - i * 0.25); g.fillStyle = 'rgba(255,255,255,.08)'; g.beginPath(); g.arc(kn[0], kn[1], sc * 0.35, 0, 7); g.fill();
+    }
+    // shooting hand: the back of the glove over the grip, down to the wrist, thumb along the frame
+    g.save(); g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = 22;
+    blob([P(-1.2, 2.0, 2.6), P(-0.4, 0.9, 0.6), P(1.6, 0.7, -0.8), P(3.6, 2.6, -2.4), P(6.2, 9, -3.6), P(6.4, 17, -3), P(1, 17, -1), P(-0.6, 9, 0.6)], tex, true);
+    g.restore();
+    // seams and knuckle ridge
+    g.strokeStyle = 'rgba(0,0,0,.45)'; g.lineWidth = 1.5;
+    { const a = P(0.2, 1.4, 0), b = P(2.6, 3.2, -1.6), c = P(3.6, 6.5, -2.6); g.beginPath(); g.moveTo(a[0], a[1]); g.quadraticCurveTo(b[0], b[1], c[0], c[1]); g.stroke(); }
+    { const a = P(1.2, 9.5, -1.6), b = P(4.5, 10.5, -2.8), c = P(6.3, 10, -3.4); g.strokeStyle = 'rgba(255,255,255,.12)'; g.lineWidth = 2.5; g.beginPath(); g.moveTo(a[0], a[1]); g.quadraticCurveTo(b[0], b[1], c[0], c[1]); g.stroke(); }
+    blob([P(-0.3, 1.0, 0.6), P(1.4, 0.8, -0.6), P(2.8, 2.2, -1.6), P(1.0, 2.6, -0.4)], 'rgba(255,255,255,.08)');
+    capsule(P(-1.5, 1.9, 1.4), P(-1.55, 1.95, 6.6), sc * 0.62, '#2f342f');
+    capsule(P(-1.5, 1.9, 1.4), P(-1.55, 1.95, 6.6), sc * 0.56, tex, 'rgba(255,255,255,.12)');   // thumb
+    g.restore();
+    // ammo count bars on the side of the slide
+  }
+  function muzzle() { return P(0, -0.2, 18.8 - recoil * 1.6); }
+  function flash(t, k) {
+    const [x, y] = muzzle(), r = Math.min(W, H) * 0.09 * (0.6 + k * 0.6);
+    radial(x, y, r * 1.8, '#ffb347', 0.55 * k); radial(x, y, r * 0.8, '#fff6d0', 0.95 * k);
+    g.fillStyle = '#ffe9a8'; g.globalAlpha = 0.85 * k;
+    for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2 + t * 40, l = r * (1.2 + (i % 2) * 0.9);
+      g.beginPath(); g.moveTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.lineTo(x + Math.cos(a + 0.18) * r * 0.25, y + Math.sin(a + 0.18) * r * 0.25); g.lineTo(x + Math.cos(a - 0.18) * r * 0.25, y + Math.sin(a - 0.18) * r * 0.25); g.fill(); }
     g.globalAlpha = 1;
+  }
+  // ---- hit dents: a bullet mark where your shot lands, cracked glass when you're the one hit
+  function makeDent(x, y, size, life, big) {
+    const rays = [], n = big ? 11 + Math.floor(Math.random() * 5) : 7 + Math.floor(Math.random() * 3);
+    for (let i = 0; i < n; i++) {
+      const a = i / n * Math.PI * 2 + (Math.random() - 0.5) * 0.5, len = size * (0.55 + Math.random() * 0.5), pts = [[0, 0]];
+      let r = 0, aa = a;
+      while (r < len) { r += size * (0.08 + Math.random() * 0.12); aa += (Math.random() - 0.5) * 0.35; pts.push([Math.cos(aa) * Math.min(r, len), Math.sin(aa) * Math.min(r, len)]); }
+      rays.push(pts);
+    }
+    const rings = [0.28, big ? 0.55 : 0.5].map(f => rays.map(p => p[Math.max(1, Math.floor(p.length * f))]));
+    return { x, y, size, t: now(), life, big, rays, rings };
+  }
+  function drawDent(d, k) {
+    const a = k < 0.65 ? 1 : (1 - k) / 0.35;
+    g.save(); g.translate(d.x, d.y); g.globalAlpha = a; g.lineJoin = 'round'; g.lineCap = 'round';
+    const line = (pts, w, c, ox, oy) => { g.strokeStyle = c; g.lineWidth = w; g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0] + ox, p[1] + oy) : g.moveTo(p[0] + ox, p[1] + oy)); g.stroke(); };
+    const w = d.big ? 1.7 : 1;
+    for (const r of d.rays) { line(r, 2.4 * w, 'rgba(0,0,0,.5)', 1, 1.2); line(r, 1.2 * w, 'rgba(255,255,255,.95)', 0, 0); }
+    for (const ring of d.rings) { const pts = ring.concat([ring[0]]); line(pts, 2 * w, 'rgba(0,0,0,.4)', 1, 1.2); line(pts, w, 'rgba(255,255,255,.75)', 0, 0); }
+    // the impact itself: a dark pit with a bright chipped rim
+    const hr = d.size * (d.big ? 0.09 : 0.14);
+    const gr = g.createRadialGradient(0, 0, 0, 0, 0, hr * 2.2); gr.addColorStop(0, 'rgba(10,10,10,.95)'); gr.addColorStop(0.45, 'rgba(30,30,30,.7)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr; g.beginPath(); g.arc(0, 0, hr * 2.2, 0, 7); g.fill();
+    g.strokeStyle = 'rgba(255,255,255,.75)'; g.lineWidth = 1.4; g.beginPath(); g.arc(0, 0, hr * 1.05, 0.3, 5.6); g.stroke();
+    if (d.big) { const sh = g.createRadialGradient(0, 0, d.size * 0.2, 0, 0, d.size); sh.addColorStop(0, 'rgba(255,255,255,.08)'); sh.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = sh; g.beginPath(); g.arc(0, 0, d.size, 0, 7); g.fill(); }
+    g.restore();
   }
   function radial(x, y, r, col, a) {
     const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, col); gr.addColorStop(1, 'rgba(0,0,0,0)');

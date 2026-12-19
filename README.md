@@ -163,9 +163,11 @@ Party games, with everyone's phone as the controller. Players need nothing insta
   your button, so you feel your team pulling together. "Even out smaller teams" (on by default) makes a lone player's
   taps count as much as a bigger team's; taps are capped at a human rate, so auto-clickers don't win.
 - **Neon Tag** (1–10 players): an original camera laser-tag game. Phones become blasters: the camera view fills the
-  screen with a crosshair, the phone finds the people in view and outlines them, and you aim at a person and tap to
+  screen with a crosshair and a pistol, the phone finds the people in view (no outlines: the crosshair turns red and shows
+  the name on someone), and you aim at a person and tap to
   fire. Every hit takes 25 health; at zero you're tagged out for 6 seconds, then come back with 2 seconds of
-  protection. 10 shots, then RELOAD. The TV shows the scoreboard, hit feed and countdown, and now and then a **bonus
+  protection. A hit leaves a bullet mark for a moment; getting hit cracks your screen briefly. 10 shots, then
+  RELOAD. The TV shows the scoreboard, hit feed and countdown, and now and then a **bonus
   target** appears on the TV itself: shoot it first for extra points, a shield or double damage. Modes:
   **free-for-all**, **teams** (red vs blue, no friendly fire) and **survival** (limited lives). Pick the mode,
   minutes and lives in the Games tab. Points: 10 per hit, 50 per tag-out.
