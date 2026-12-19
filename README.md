@@ -166,8 +166,10 @@ Party games, with everyone's phone as the controller. Players need nothing insta
   screen with a crosshair and a pistol, the phone finds the people in view (no outlines: the crosshair turns red and shows
   the name on someone), and you aim at a person and tap to
   fire. Every hit takes 25 health; at zero you're tagged out for 6 seconds, then come back with 2 seconds of
-  protection. A hit leaves a bullet mark for a moment; getting hit cracks your screen briefly. 10 shots, then
-  RELOAD. The TV shows the scoreboard, hit feed and countdown, and now and then a **bonus
+  protection. A hit leaves a bullet hole (with a soot smudge and a burst of sparks) for a few seconds; getting hit cracks
+  your screen briefly. 20 shots, then RELOAD. The game plays in landscape: on Android it switches to full-screen
+  landscape by itself; on iPhone, turn the phone sideways (with Portrait Orientation Lock off). The shot sound is
+  synthesised (`tag_fx.js`). The TV shows the scoreboard, hit feed and countdown, and now and then a **bonus
   target** appears on the TV itself: shoot it first for extra points, a shield or double damage. Modes:
   **free-for-all**, **teams** (red vs blue, no friendly fire) and **survival** (limited lives). Pick the mode,
   minutes and lives in the Games tab. Points: 10 per hit, 50 per tag-out.

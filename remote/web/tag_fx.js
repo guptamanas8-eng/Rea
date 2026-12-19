@@ -57,6 +57,17 @@
     env(g, t, 0.003, vol, dur); s.connect(f); f.connect(g); g.connect(master); s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.05);
   }
   const SFX = {
+    // a pistol shot: a sharp bright crack, a short body, a low thump, a bit of room, then the slide's clack
+    gun() {
+      try {
+        noise(0.055, 0.95, 'highpass', 1800, 0.7);
+        noise(0.13, 0.6, 'bandpass', 1000, 0.9, 0, 300);
+        tone('sine', 150, 45, 0.16, 0.55);
+        noise(0.38, 0.13, 'lowpass', 2600, 0.7, 0.015, 500);
+        noise(0.025, 0.22, 'bandpass', 3600, 4, 0.055);
+        tone('square', 2300, 1700, 0.018, 0.05, 0.075, ['highpass', 1500, 1]);
+      } catch (e) {}
+    },
     // a bright zap: two detuned sweeping oscillators through a resonant filter, plus a crack of noise
     laser(power) {
       try {

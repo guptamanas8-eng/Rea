@@ -5,12 +5,12 @@
 // respawn. Works in Chrome on Android and Safari on iPhone.
 (function () {
   'use strict';
-  const MAX_AMMO = 10, RELOAD = 1.5, FIRE_GAP = 0.2, CROP = 0.62, N = 400, DET_EVERY = 0.066, LOCK_HOLD = 0.25, SCAN_N = 10;
+  const MAX_AMMO = 20, RELOAD = 1.8, FIRE_GAP = 0.2, CROP = 0.62, N = 400, DET_EVERY = 0.066, LOCK_HOLD = 0.25, SCAN_N = 10;
   let root = null, video, cv, g, W = 0, H = 0, dpr = 1, stream = null, camState = 'off', camMsg = '';
   let det = null, cropCv, cropCtx, lastDet = 0, lastAr = 0, markers = [], tracks = [], lock = null, lockSeen = 0, lockSound = 0;
   let facing = 'environment', scanning = false, scanSigs = [], scanAt = 0, bodyMsg = '';
   let view = null, api = null, me = null, myId = null, gotAt = 0, raf = 0, panelKey = '', wakeLock = null;
-  let ammo = MAX_AMMO, reloadAt = 0, lastFire = 0, recoil = 0, shake = 0, dmg = 0, beams = [], sparks = [], pops = [], feed = [], hitMark = 0, hitKo = false, dents = [];
+  let ammo = MAX_AMMO, reloadAt = 0, lastFire = 0, recoil = 0, shake = 0, dmg = 0, beams = [], sparks = [], pops = [], feed = [], hitMark = 0, hitKo = false, dents = [], holes = [], streaks = [];
   let lastBeep = -1;
   const now = () => performance.now() / 1000;
   const $ = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
@@ -199,6 +199,18 @@
   }
 
   // ------------------------------------------------------------------ firing
+  // the game plays sideways: lock to landscape where the browser allows it (Android, in full screen);
+  // elsewhere (iPhone) ask the player to turn the phone
+  let lockTried = 0;
+  function wantLandscape() {
+    if (now() - lockTried < 3 || W > H) return;
+    lockTried = now();
+    try {
+      const el = document.documentElement, go = () => { try { screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape').catch(() => {}); } catch (e) {} };
+      if (!document.fullscreenElement && el.requestFullscreen) el.requestFullscreen({ navigationUI: 'hide' }).then(go, go); else go();
+    } catch (e) {}
+  }
+  function sideways() { return W >= H; }
   function practising() { const t = view && view.tag; return t && view.phase !== 'over' && (!t.stage || t.stage === 'lobby') && camState === 'on' && facing === 'environment' && !scanning; }
   function playing() { const t = view && view.tag; return t && t.stage === 'play' && me && !me.down && !me.out; }
   function onTrigger(e) {
@@ -207,6 +219,7 @@
     if (camState !== 'on' || facing !== 'environment') return;
     const practice = practising();
     if (!playing() && !practice) return;
+    if (!sideways()) { wantLandscape(); return; }
     const t = now();
     if (t - lastFire < FIRE_GAP) return;
     if (reloadAt) { TagFX.sfx.empty(); return; }
@@ -220,14 +233,15 @@
       const sig = TagBody.signature(video, target.tr.f) || target.tr.sig, id = sig ? identify(sig) : null;
       if (id) body = { pid: id.who.id }; else pop(others().length ? 'WHO\'S THAT? Ask them to scan their outfit' : 'Nobody else has joined yet', '#ffd54d', 0.8);
     }
+    const hx = W / 2 + (Math.random() - 0.5) * 10, hy = H / 2 + (Math.random() - 0.5) * 10;   // a little spread
     ammo--; lastFire = t; recoil = 1; shake = Math.max(shake, 0.25);
     const col = me.color || '#00e5ff';
     beams.push({ t, to: [W / 2, H / 2], col, hit: !!(body.pid || body.marker) });
-    for (let i = 0; i < (target ? 14 : 0); i++) { const a = Math.random() * 6.3, v = 120 + Math.random() * 380;
-      sparks.push({ x: W / 2, y: H / 2, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t, life: 0.25 + Math.random() * 0.3, col: '#ffd27a' }); }
-    TagFX.sfx.laser(1); buzz(18);
+    if (!target) for (let i = 0; i < 4; i++) { const a = Math.random() * 6.3, v = 60 + Math.random() * 120;
+      sparks.push({ x: hx, y: hy, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t, life: 0.15 + Math.random() * 0.15, col: '#d8c7a0' }); }
+    TagFX.sfx.gun(); buzz(18); wantLandscape();
     if (practice) {   // lobby: no server, just show what you'd have hit
-      if (body.pid) { const w = others().find(r => r.id === body.pid); hitMark = t; hitKo = false; TagFX.sfx.hit(); dents.push(makeDent(W / 2, H / 2, 44, 1.2)); pop(`Would hit ${w ? w.name : '?'}`, '#fff', 0.9); }
+      if (body.pid) { const w = others().find(r => r.id === body.pid); hitMark = t; hitKo = false; TagFX.sfx.hit(); addHole(hx, hy, false); pop(`Would hit ${w ? w.name : '?'}`, '#fff', 0.9); }
       if (ammo === 0) setTimeout(() => { ammo = MAX_AMMO; TagFX.sfx.reload(); }, 600);
       return;
     }
@@ -235,7 +249,7 @@
       if (!j) return;
       if (j.hit) {
         hitMark = now(); hitKo = !!j.ko; TagFX.sfx.hit(); buzz(j.ko ? [30, 40, 60] : 35);
-        if (!j.drone) dents.push(makeDent(W / 2 + (Math.random() - 0.5) * 16, H / 2 + (Math.random() - 0.5) * 16, j.ko ? 70 : 44, 1.2));
+        if (!j.drone) addHole(hx, hy, j.ko);
         if (j.drone) pop(j.drone === 'shield' ? '+SHIELD' : j.drone === 'overcharge' ? 'OVERCHARGE!' : '+80 BONUS', '#ffe14d', 1.4);
         else if (j.ko) { TagFX.sfx.ko(); pop(j.out ? `${j.name} IS OUT!` : `TAGGED ${j.name}!`, '#ff3b6b', 1.6); pop('+60', '#fff', 1); }
         else pop('+10', '#fff', 0.8);
@@ -309,7 +323,7 @@
     p.addEventListener('pointerdown', e => e.stopPropagation());
     p.querySelectorAll('[data-a]').forEach(b => b.onclick = () => {
       TagFX.unlock();
-      if (b.dataset.a === 'cam') startCam('environment');
+      if (b.dataset.a === 'cam') { wantLandscape(); startCam('environment'); }
       else if (b.dataset.a === 'scan') startScan();
       else if (b.dataset.a === 'reload') location.reload();
     });
@@ -365,6 +379,12 @@
       g.fillStyle = s.col; g.globalAlpha = k; g.beginPath(); g.arc(x, y, 1.6, 0, 7); g.fill();
     }
     g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+    holes = holes.filter(h => t - h.t < h.life);
+    for (const h of holes) drawHole(h, (t - h.t) / h.life);
+    streaks = streaks.filter(s => t - s.t < 0.16);
+    g.globalCompositeOperation = 'lighter';
+    for (const s of streaks) drawStreak(s, (t - s.t) / 0.16);
+    g.globalCompositeOperation = 'source-over';
     dents = dents.filter(d => t - d.t < d.life);
     for (const d of dents) drawDent(d, (t - d.t) / d.life);
     crosshair(cx, cy, t);
@@ -378,6 +398,14 @@
       if (me.boost > 0) vignette('255,150,0', 0.3 + 0.1 * Math.sin(t * 8));
     }
     hud(t);
+    if (!sideways() && !scanning && (playing() || practising() || (view.tag.stage === 'countdown'))) {
+      g.fillStyle = 'rgba(5,10,18,.82)'; g.fillRect(0, 0, W, H);
+      const r = Math.min(W, H) * 0.12, cx0 = W / 2, cy0 = H * 0.42, ang = -Math.PI / 2 * Math.min(1, (t % 2) / 1.2);
+      g.save(); g.translate(cx0, cy0); g.rotate(ang); g.strokeStyle = '#00e5ff'; g.lineWidth = 4; roundRect(-r * 0.55, -r, r * 1.1, r * 2, 10); g.stroke(); g.restore();
+      text('TURN YOUR PHONE SIDEWAYS', W / 2, H * 0.62, 20, '#fff', 'center', 900);
+      text('Neon Tag plays in landscape. Tap to try full screen.', W / 2, H * 0.62 + 30, 14, '#9fdcff', 'center', 700);
+      text('iPhone: turn off Portrait Orientation Lock in Control Centre.', W / 2, H * 0.62 + 54, 12, '#7fa8bd', 'center', 600);
+    }
   }
 
   function drawScan(t) {
@@ -424,7 +452,7 @@
   // perspective so it points at the crosshair, held in a gloved hand; the slide kicks back on each shot
   let gunF = 1;
   function P(x, y, z) {
-    const k = recoil, gx = 3.4, gy = 9.0 - k * 0.9, gz = 15 + k * 0.8;
+    const k = recoil, land = W > H, gx = land ? 6.2 : 3.4, gy = (land ? 4.6 : 9.0) - k * 0.9, gz = 15 + k * 0.8;   // landscape: lower right, hands in view
     const yy = y + gy - (z * 0.07) * k;   // muzzle climbs on recoil
     const Z = z + gz;
     return [W / 2 + gunF * (x + gx) / Z, H / 2 + gunF * yy / Z];
@@ -467,7 +495,7 @@
     if (shade) { g.strokeStyle = shade; g.lineWidth = r * 0.7; g.beginPath(); g.moveTo(a[0] - r * 0.25, a[1] - r * 0.45); g.lineTo(b[0] - r * 0.25, b[1] - r * 0.45); g.stroke(); }
   }
   function gun(t) {
-    gunF = Math.min(W, H) * 1.05;
+    gunF = Math.min(W, H) * (W > H ? 0.95 : 1.05);
     const sb = recoil * 1.6;   // slide travel on recoil
     const sc = gunF / 22;      // px per cm near the grip, for glove sizes
     g.save(); g.shadowColor = 'rgba(0,0,0,.55)'; g.shadowBlur = 24; g.shadowOffsetY = 6;
@@ -528,7 +556,39 @@
       g.beginPath(); g.moveTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.lineTo(x + Math.cos(a + 0.18) * r * 0.25, y + Math.sin(a + 0.18) * r * 0.25); g.lineTo(x + Math.cos(a - 0.18) * r * 0.25, y + Math.sin(a - 0.18) * r * 0.25); g.fill(); }
     g.globalAlpha = 1;
   }
-  // ---- hit dents: a bullet mark where your shot lands, cracked glass when you're the one hit
+  // ---- bullet holes where your hits land: a tan chipped ring round a dark hole, a soot smudge beside it and
+  // a burst of golden streaks; they stay a few seconds, so a run of hits leaves a little trail
+  function addHole(x, y, big) {
+    const t = now(), sz = (big ? 1.3 : 1) * Math.min(W, H) * 0.026;
+    holes.push({ x, y, t, life: 3.2, sz, rot: Math.random() * 6.3, chips: Array.from({ length: 9 }, () => 0.8 + Math.random() * 0.45),
+      sx: sz * (1.4 + Math.random() * 0.8), sy: sz * (0.2 + Math.random() * 0.6) });
+    if (holes.length > 10) holes.shift();
+    for (let i = 0; i < 9; i++) { const a = Math.random() * 6.3; streaks.push({ x, y, a, len: Math.min(W, H) * (0.12 + Math.random() * 0.22), t }); }
+  }
+  function drawHole(h, k) {
+    const a = k < 0.75 ? 1 : (1 - k) / 0.25, r = h.sz;
+    g.save(); g.globalAlpha = a; g.translate(h.x, h.y);
+    // soot smudge, off to one side
+    const sm = g.createRadialGradient(h.sx, h.sy, 0, h.sx, h.sy, r * 1.6); sm.addColorStop(0, 'rgba(45,32,25,.55)'); sm.addColorStop(1, 'rgba(45,32,25,0)');
+    g.fillStyle = sm; g.beginPath(); g.ellipse(h.sx, h.sy, r * 1.6, r * 1.2, 0, 0, 7); g.fill();
+    // chipped tan ring
+    g.rotate(h.rot); g.beginPath();
+    h.chips.forEach((c, i) => { const an = i / h.chips.length * Math.PI * 2, rr = r * c; i ? g.lineTo(Math.cos(an) * rr, Math.sin(an) * rr) : g.moveTo(Math.cos(an) * rr, Math.sin(an) * rr); });
+    g.closePath();
+    const ring = g.createRadialGradient(0, 0, r * 0.3, 0, 0, r * 1.2); ring.addColorStop(0, '#8a5a3c'); ring.addColorStop(0.55, '#e7b98f'); ring.addColorStop(1, 'rgba(231,185,143,.2)');
+    g.fillStyle = ring; g.fill();
+    // the dark hole, with a little highlight on its rim
+    const hole = g.createRadialGradient(-r * 0.08, -r * 0.08, 0, 0, 0, r * 0.5); hole.addColorStop(0, '#1a0d07'); hole.addColorStop(0.7, '#3d2214'); hole.addColorStop(1, 'rgba(61,34,20,0)');
+    g.fillStyle = hole; g.beginPath(); g.arc(0, 0, r * 0.5, 0, 7); g.fill();
+    g.strokeStyle = 'rgba(255,235,210,.55)'; g.lineWidth = 1; g.beginPath(); g.arc(0, 0, r * 0.52, 3.6, 5.4); g.stroke();
+    g.restore();
+  }
+  function drawStreak(s, k) {
+    const a = 1 - k, l0 = s.len * (0.1 + k * 0.5), l1 = s.len * (0.35 + k * 0.65), dx = Math.cos(s.a), dy = Math.sin(s.a), w = 2.4 * a + 0.4;
+    g.fillStyle = `rgba(255,214,140,${0.9 * a})`; g.beginPath();
+    g.moveTo(s.x + dx * l0 - dy * w, s.y + dy * l0 + dx * w); g.lineTo(s.x + dx * l1, s.y + dy * l1); g.lineTo(s.x + dx * l0 + dy * w, s.y + dy * l0 - dx * w); g.fill();
+  }
+  // ---- cracked glass when you're the one hit
   function makeDent(x, y, size, life, big) {
     const rays = [], n = big ? 11 + Math.floor(Math.random() * 5) : 7 + Math.floor(Math.random() * 3);
     for (let i = 0; i < n; i++) {
