@@ -170,6 +170,7 @@
     <button class="k" data-game="boat">💨 Toot Boat<small>Steer one boat together · 1–4 players</small></button>
     <button class="k" data-game="tug">🪢 Tug of War<small>Tap fast, two teams · 2–6 players</small></button>
     <button class="k" data-game="tag">🎯 Neon Tag<small>Camera laser tag · 1–10 players</small></button>
+    <button class="k" data-game="ducks">🦆 Pixel Ducks<small>Shoot retro ducks on the TV with your phone · 1–8 players</small></button>
   </div>
   <div id="drawSettings">
     <div class="setting">Turns each <select id="drawRounds"><option>1</option><option selected>2</option><option>3</option></select></div>
@@ -193,6 +194,10 @@
     <div class="setting">River length <select id="boatLength"><option value="1">Short</option><option value="2" selected>Medium</option><option value="3">Long</option></select></div>
     <p class="hint">Everyone shares one boat. Each player toots from their seat: together goes straight, alone turns.
       Playing alone? Join on this phone, or add computer crewmates and toot with the TV remote: hold ◀ ▶ ▲ and let go.</p>
+  </div>
+  <div id="ducksSettings" style="display:none">
+    <div class="setting">Difficulty <select id="duckLevel"><option value="0">Easy</option><option value="1" selected>Normal</option><option value="2">Hard</option></select></div>
+    <div class="setting">Rounds <select id="duckRounds"><option>3</option><option selected>5</option><option>8</option><option>10</option></select></div>
   </div>
   <div id="tagSettings" style="display:none">
     <div class="setting">Game <select id="tagStyle"><option value="0">Free-for-all</option><option value="1">Two teams</option><option value="2">Survival (last one standing)</option></select></div>
@@ -419,13 +424,15 @@ document.querySelectorAll('[data-game]').forEach(b => b.onclick = () => {
   $('#boatSettings').style.display = gMode === 'boat' ? '' : 'none';
   $('#tugSettings').style.display = gMode === 'tug' ? '' : 'none';
   $('#tagSettings').style.display = gMode === 'tag' ? '' : 'none';
+  $('#ducksSettings').style.display = gMode === 'ducks' ? '' : 'none';
 });
 document.querySelector('[data-game=draw]').classList.add('on');
 $('#gOpen').onclick = () => api('/api/game/open', { mode: gMode,
   settings: { draw_rounds: +$('#drawRounds').value, draw_seconds: +$('#drawSeconds').value, quiz_count: +$('#quizCount').value, quiz_seconds: +$('#quizSeconds').value,
               race_laps: +$('#raceLaps').value, race_ai: +$('#raceAi').value, boat_length: +$('#boatLength').value, boat_bots: +$('#boatBots').value,
               tug_first_to: +$('#tugFirst').value, tug_balance: $('#tugBalance').checked ? 1 : 0,
-              tag_style: +$('#tagStyle').value, tag_minutes: +$('#tagMinutes').value, tag_lives: +$('#tagLives').value },
+              tag_style: +$('#tagStyle').value, tag_minutes: +$('#tagMinutes').value, tag_lives: +$('#tagLives').value,
+              duck_level: +$('#duckLevel').value, duck_rounds: +$('#duckRounds').value },
   teams: { A: $('#tugA').value, B: $('#tugB').value },
   words: $('#words').value, questions: $('#questions').value }).then(j => { if (j.ok) { status(j.out); hostRefresh(); } });
 $('#tugRename').onclick = async () => {
@@ -436,7 +443,7 @@ $('#gStart').onclick = () => api('/api/game/start', {}).then(j => j.ok && status
 $('#gSkip').onclick = () => api('/api/game/skip', {});
 $('#gShow').onclick = () => api('/api/game/show', {}).then(j => j.ok && status('Showing the game on the TV'));
 $('#gEnd').onclick = () => { if (confirm('End the game and remove all players?')) api('/api/game/end', {}).then(hostRefresh); };
-const PHASES = { tag: 'Match on!', tug: 'Pulling!', boat: 'Boat trip on!', race: 'Race on!', lobby: 'Lobby: waiting for players', turn: 'Drawing…', question: 'Question on screen', reveal: 'Showing the answer', over: 'Game over: Start plays again' };
+const PHASES = { ducks: 'Ducks flying!', tag: 'Match on!', tug: 'Pulling!', boat: 'Boat trip on!', race: 'Race on!', lobby: 'Lobby: waiting for players', turn: 'Drawing…', question: 'Question on screen', reveal: 'Showing the answer', over: 'Game over: Start plays again' };
 let gFormLoaded = false;
 async function hostRefresh() {
   let v; try { v = await (await fetch('/api/game/host')).json(); } catch (e) { return; }
@@ -446,11 +453,11 @@ async function hostRefresh() {
   if (!live) return;
   if (v.join_url && $('#gUrl').textContent !== v.join_url) { $('#gUrl').textContent = v.join_url; $('#gQr').src = '/api/game/qr.svg?' + Date.now(); }
   if (v.tug && document.activeElement !== $('#tugA') && document.activeElement !== $('#tugB')) { $('#tugA').value = v.tug.names.A; $('#tugB').value = v.tug.names.B; }
-  $('#gState').textContent = ({ draw: 'Draw & Guess · ', quiz: 'Quiz · ', race: 'Highway Brawl · ', boat: 'Toot Boat · ', tug: 'Tug of War · ', tag: 'Neon Tag · ' }[v.mode] || '') + (PHASES[v.phase] || v.phase) + (v.seconds != null && v.phase !== 'reveal' ? ` · ${v.seconds}s` : '');
+  $('#gState').textContent = ({ draw: 'Draw & Guess · ', quiz: 'Quiz · ', race: 'Highway Brawl · ', boat: 'Toot Boat · ', tug: 'Tug of War · ', tag: 'Neon Tag · ', ducks: 'Pixel Ducks · ' }[v.mode] || '') + (PHASES[v.phase] || v.phase) + (v.seconds != null && v.phase !== 'reveal' ? ` · ${v.seconds}s` : '');
   $('#gStart').textContent = v.phase === 'over' ? 'Play again' : 'Start';
   $('#gStart').disabled = !(v.phase === 'lobby' || v.phase === 'over');
-  $('#gSkip').disabled = !['turn', 'question', 'reveal', 'race', 'boat', 'tug', 'tag'].includes(v.phase);
-  $('#gSkip').textContent = v.phase === 'race' ? 'End race' : v.phase === 'boat' ? 'End trip' : v.phase === 'tug' || v.phase === 'tag' ? 'End match' : 'Skip';
+  $('#gSkip').disabled = !['turn', 'question', 'reveal', 'race', 'boat', 'tug', 'tag', 'ducks'].includes(v.phase);
+  $('#gSkip').textContent = v.phase === 'race' ? 'End race' : v.phase === 'boat' ? 'End trip' : v.phase === 'tug' || v.phase === 'tag' || v.phase === 'ducks' ? 'End match' : 'Skip';
   const box = $('#gPlayers'); box.replaceChildren();
   if (!v.players.length) box.append(Object.assign(document.createElement('div'), { textContent: 'No one has joined yet.', style: 'color:var(--dim)' }));
   v.players.forEach(p => {

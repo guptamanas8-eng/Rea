@@ -167,8 +167,8 @@ Party games, with everyone's phone as the controller. Players need nothing insta
   the name on someone), and you aim at a person and tap to
   fire. Every hit takes 25 health; at zero you're tagged out for 6 seconds, then come back with 2 seconds of
   protection. A hit leaves a bullet hole (with a soot smudge and a burst of sparks) for a few seconds; getting hit cracks
-  your screen briefly. 20 shots, then RELOAD. The game plays in landscape: on Android it switches to full-screen
-  landscape by itself; on iPhone, turn the phone sideways (with Portrait Orientation Lock off). The shot sound is
+  your screen briefly. 20 shots, then RELOAD. The game plays in landscape, full screen: on Android the first tap switches to full-screen
+  landscape; on iPhone, turn the phone sideways (with Portrait Orientation Lock off). The shot sound is
   synthesised (`tag_fx.js`). The TV shows the scoreboard, hit feed and countdown, and now and then a **bonus
   target** appears on the TV itself: shoot it first for extra points, a shield or double damage. Modes:
   **free-for-all**, **teams** (red vs blue, no friendly fire) and **survival** (limited lives). Pick the mode,
@@ -186,6 +186,18 @@ Party games, with everyone's phone as the controller. Players need nothing insta
     `tv.sh remote` installs `openssl` in Termux for this the first time.
   - Works on Android Chrome and iPhone Safari. Play in good light, with players clearly in view (not too far away).
     The TV's bonus target is read with js-aruco2 (MIT, bundled in `remote/web/vendor/`).
+- **Pixel Ducks** (1–8 players): an original retro duck shoot on the TV, drawn at 320×180 with chunky pixels: a dusk
+  lake with reeds, a pier and a setting sun. Ducks take off from the reeds, zig-zag about and fly away if nobody gets
+  them. Each phone is the same gun as Neon Tag (pistol, shot sound, 20 shots and reload, bullet holes, full-screen
+  landscape): point it at a duck on the TV and tap. Most ducks wins; a rare **golden duck** is faster and worth 2.
+  - **How the phone knows what it hit:** when anyone fires, the TV goes black for a quarter of a second with a solid
+    colour box (red, yellow, green or blue) over each duck. The phone reads the colour under its crosshair from the
+    camera and tells the remote which duck that was. So aim at the TV screen itself, from where you can see all of it.
+  - **Difficulty:** Easy (one duck at a time, slow, 8 per round), Normal (two at a time, 10 per round) and Hard (three
+    at a time, fast, 12 per round). Every round is a little faster. Pick 3–10 rounds in the Games tab.
+  - Uses the same secure link as Neon Tag (the camera needs it), but no outfit scan and no download.
+  - Tips: turn the TV brightness up, and don't sit too far back. If shots say **AIM AT THE TV**, the phone didn't see
+    the flash: point it straight at the screen.
 - **Your own content:** add family words, or questions as `Question | right answer | wrong | wrong | wrong`, one
   per line. They're used first, topped up from the built-in lists in `remote/games_data.py`.
 - Other phones can only join and play. They can't press TV keys, open apps or control the game.

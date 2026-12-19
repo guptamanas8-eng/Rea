@@ -25,6 +25,15 @@ TUG_MAX_RATE = 16         # taps per second a phone may count, so an auto-clicke
 TAG_DRONE = 33            # the bonus target the TV shows now and then
 TAG_DAMAGE = 25           # four hits take you down (two while overcharged)
 TAG_RESPAWN = 6.0
+# Pixel Ducks, by difficulty (easy, normal, hard)
+DUCK_PER_ROUND = (8, 10, 12)  # ducks per round
+DUCK_CAP = (1, 2, 3)          # most ducks in the air at once (up to 4 target colours)
+DUCK_LIFE = (8.0, 6.0, 4.2)   # seconds before a duck flies away
+DUCK_SPEED = (38, 56, 78)     # TV pixels per second, on the 320x180 screen
+DUCK_GAP = (1.6, 1.1, 0.7)    # seconds between take-offs
+DUCK_GOLD = 0.1               # chance of a golden duck: faster, leaves sooner, worth 2
+DUCK_BREAK = 4.5              # seconds between rounds
+DUCK_SHOT_WINDOW = 1.6        # a phone must report what it saw this soon after its shot
 TAG_SPAWN_SAFE = 2.0      # seconds of protection after coming back
 TAG_MIN_GAP = 0.16        # fastest a phone may fire
 
@@ -71,7 +80,8 @@ class Games:
         self.phase = "idle"       # idle | lobby | turn | question | reveal | over
         self.settings = {"draw_rounds": 2, "draw_seconds": 80, "quiz_count": 10, "quiz_seconds": 20,
                          "race_laps": 2, "race_ai": 5, "boat_length": 2, "boat_bots": 0,
-                         "tug_first_to": 2, "tug_balance": 1, "tag_minutes": 4, "tag_style": 0, "tag_lives": 3}
+                         "tug_first_to": 2, "tug_balance": 1, "tag_minutes": 4, "tag_style": 0, "tag_lives": 3,
+                         "duck_level": 1, "duck_rounds": 5}
         self.tug_names = {"A": "Team Blue", "B": "Team Red"}
         self.custom_words, self.custom_questions = [], []
         self.feed = []
@@ -107,6 +117,8 @@ class Games:
                     self._tug_tick()
                 elif self.phase == "tag":
                     self._tag_tick()
+                elif self.phase == "ducks":
+                    self._ducks_tick()
                 if self.deadline and time.time() >= self.deadline:
                     self.deadline = None
                     self._timeout()
@@ -169,6 +181,8 @@ class Games:
     def _player_gone(self, token):
         if self.phase == "tag":
             getattr(self, "tagg", {}).get("st", {}).pop(token, None)
+        if self.phase == "ducks":
+            getattr(self, "duckg", {}).get("st", {}).pop(token, None)
         if self.phase == "tug":
             getattr(self, "tug", {}).get("pending", {}).pop(token, None)
         if self.phase == "turn":
@@ -182,7 +196,7 @@ class Games:
 
     # ----------------------------------------------------------------- host
     def open(self, mode, settings=None, words=None, questions=None, teams=None):
-        if mode not in ("draw", "quiz", "race", "boat", "tug", "tag"):
+        if mode not in ("draw", "quiz", "race", "boat", "tug", "tag", "ducks"):
             raise ValueError("unknown game")
         with self.cond:
             self.mode, self.phase, self.deadline = mode, "lobby", None
@@ -203,6 +217,8 @@ class Games:
             s["tag_minutes"] = max(2, min(10, s["tag_minutes"]))
             s["tag_style"] = max(0, min(2, s["tag_style"]))
             s["tag_lives"] = max(1, min(9, s["tag_lives"]))
+            s["duck_level"] = max(0, min(2, s["duck_level"]))
+            s["duck_rounds"] = max(1, min(10, s["duck_rounds"]))
             if isinstance(teams, dict):
                 for k in ("A", "B"):
                     if teams.get(k):
@@ -262,6 +278,9 @@ class Games:
             elif self.mode == "tag":
                 self._tag_start()
                 return
+            elif self.mode == "ducks":
+                self._ducks_start()
+                return
             elif self.mode == "boat":
                 order = sorted(self.players.items(), key=lambda kv: kv[1]["joined"])
                 self.boat = {"id": secrets.token_hex(4), "seed": random.randint(1, 2 ** 31 - 1),
@@ -297,6 +316,9 @@ class Games:
                 self._finish()
             elif self.phase == "tag":
                 self._tag_over()
+            elif self.phase == "ducks":
+                self.duckg["stage"] = "over"
+                self._finish()
 
     def end(self):
         with self.cond:
@@ -873,6 +895,136 @@ class Games:
             out["you_tag"] = self.players[me_token].get("tag")
         return out
 
+    # ------------------------------------------------------------ pixel ducks
+    # Ducks fly on the TV; players aim their phone cameras at them. When someone fires, the TV flashes black with
+    # a bright coloured box over each live duck (one colour per duck), and the phone reports the colour under its
+    # crosshair. Most ducks wins.
+    def _ducks_start(self):
+        lvl = self.settings["duck_level"]
+        now = time.time()
+        self.duckg = {"id": secrets.token_hex(4), "stage": "countdown", "stage_end": now + 5, "round": 1,
+                      "rounds": self.settings["duck_rounds"], "per_round": DUCK_PER_ROUND[lvl], "spawned": 0,
+                      "live": {}, "next_spawn": 0, "next_id": 1, "round_hits": 0, "round_tally": {},
+                      "st": {t: {"hits": 0, "shots": 0, "shot": None} for t in self.players}}
+        self.phase, self.deadline = "ducks", None
+        self._publish()
+
+    def _duck_rules(self):
+        g, lvl = self.duckg, self.settings["duck_level"]
+        k = 1 + 0.08 * (g["round"] - 1)                    # every round a little faster and shorter-lived
+        return {"life": DUCK_LIFE[lvl] / k, "speed": round(DUCK_SPEED[lvl] * k, 1), "cap": DUCK_CAP[lvl],
+                "gap": DUCK_GAP[lvl] / k}
+
+    def _ducks_tick(self):
+        g, now = self.duckg, time.time()
+        if g["stage"] in ("countdown", "break"):
+            if now >= g["stage_end"]:
+                if g["stage"] == "break":
+                    g["round"] += 1
+                g.update(stage="play", spawned=0, round_hits=0, round_tally={}, next_spawn=now + 0.6)
+                self._publish({"type": "duck_fx", "kind": "round", "round": g["round"]})
+                self._publish()
+            return
+        if g["stage"] != "play":
+            return
+        changed = False
+        for did, d in list(g["live"].items()):
+            if now >= d["until"]:
+                del g["live"][did]
+                self._publish({"type": "duck_fx", "kind": "escape", "duck": did})
+                changed = True
+        r = self._duck_rules()
+        if g["spawned"] < g["per_round"] and len(g["live"]) < r["cap"] and now >= g["next_spawn"]:
+            used = {d["slot"] for d in g["live"].values()}
+            slot = next(i for i in range(4) if i not in used)
+            gold = random.random() < DUCK_GOLD
+            did, g["next_id"] = g["next_id"], g["next_id"] + 1
+            g["live"][did] = {"id": did, "slot": slot, "seed": random.randint(1, 2 ** 31 - 1), "born": now,
+                              "until": now + r["life"] * (0.75 if gold else 1), "speed": r["speed"] * (1.3 if gold else 1),
+                              "gold": gold}
+            g["spawned"] += 1
+            g["next_spawn"] = now + r["gap"] * random.uniform(0.7, 1.3)
+            self._publish({"type": "duck_fx", "kind": "spawn", "duck": did})
+            changed = True
+        if g["spawned"] >= g["per_round"] and not g["live"]:
+            self.feed = []
+            if g["round"] >= g["rounds"]:
+                g["stage"] = "over"
+                self._finish()
+                return
+            g.update(stage="break", stage_end=now + DUCK_BREAK)
+            changed = True
+        if changed:
+            self._publish()
+
+    def ducks_shot(self, token):
+        """A player pulled the trigger: flash the targets on the TV and remember which duck wore which colour."""
+        with self.cond:
+            p = self._player(token)
+            if self.phase != "ducks" or self.duckg["stage"] != "play":
+                return {"ok": False, "why": "not playing"}
+            g, now = self.duckg, time.time()
+            st = g["st"].setdefault(token, {"hits": 0, "shots": 0, "shot": None})
+            if st["shot"] and now - st["shot"]["t"] < 0.15:
+                return {"ok": False, "why": "too fast"}
+            st["shots"] += 1
+            sid = secrets.token_hex(3)
+            st["shot"] = {"id": sid, "t": now, "slots": {d["slot"]: did for did, d in g["live"].items()}, "used": False}
+            self._publish({"type": "duck_flash", "by": p["id"]})
+            return {"ok": True, "shot": sid, "targets": len(g["live"])}
+
+    def ducks_hit(self, token, shot, slot):
+        """The phone saw a target colour under its crosshair during the flash after its shot."""
+        with self.cond:
+            p = self._player(token)
+            if self.phase != "ducks":
+                return {"ok": True, "hit": False, "why": "not playing"}
+            g, now = self.duckg, time.time()
+            st = g["st"].get(token)
+            s = st and st["shot"]
+            if not s or s["id"] != shot or s["used"] or now - s["t"] > DUCK_SHOT_WINDOW:
+                return {"ok": True, "hit": False, "why": "late"}
+            did = s["slots"].get(slot)
+            if did is None:   # a duck that took off between the shot and the flash still counts
+                did = next((i for i, d in g["live"].items() if d["slot"] == slot), None)
+            d = g["live"].get(did) if did is not None else None
+            if not d:
+                return {"ok": True, "hit": False, "why": "gone"}
+            s["used"] = True
+            del g["live"][did]
+            pts = 2 if d["gold"] else 1
+            st["hits"] += 1
+            p["score"] += pts
+            g["round_hits"] += 1
+            g["round_tally"][p["id"]] = g["round_tally"].get(p["id"], 0) + pts
+            self._publish({"type": "duck_hit", "by": p["id"], "name": p["name"], "color": p["color"], "duck": did,
+                           "gold": d["gold"], "pts": pts})
+            self._publish()
+            return {"ok": True, "hit": True, "pts": pts, "gold": d["gold"]}
+
+    def _ducks_view(self, me_token):
+        g = getattr(self, "duckg", None)
+        lvl = self.settings["duck_level"]
+        out = {"level": lvl, "rounds": self.settings["duck_rounds"], "per_round": DUCK_PER_ROUND[lvl]}
+        now = time.time()
+        roster = []
+        for t, p in sorted(self.players.items(), key=lambda kv: kv[1]["joined"]):
+            r = {"id": p["id"], "name": p["name"], "color": p["color"], "score": p["score"]}
+            st = g["st"].get(t) if g and self.phase in ("ducks", "over") else None
+            if st:
+                r.update(hits=st["hits"], shots=st["shots"], acc=round(100 * st["hits"] / st["shots"]) if st["shots"] else None)
+            roster.append(r)
+        out["roster"] = roster
+        if g and self.phase in ("ducks", "over"):
+            stage = "over" if self.phase == "over" else g["stage"]
+            out.update(id=g["id"], stage=stage, round=g["round"], spawned=g["spawned"], round_hits=g["round_hits"],
+                       round_tally=g["round_tally"],
+                       left=round(max(0, g["stage_end"] - now), 1) if stage in ("countdown", "break") else 0,
+                       ducks=[{"id": d["id"], "slot": d["slot"], "seed": d["seed"], "speed": d["speed"], "gold": d["gold"],
+                               "age": round(now - d["born"], 2), "left": round(d["until"] - now, 2)}
+                              for d in g["live"].values()])
+        return out
+
     # ---------------------------------------------------------------- views
     def _public_players(self):
         return [{"id": p["id"], "name": p["name"], "score": p["score"], "color": p["color"],
@@ -935,6 +1087,8 @@ class Games:
                     v["tug"]["you_team"] = me.get("team")
             if self.mode == "tag":
                 v["tag"] = self._tag_view(token)
+            if self.mode == "ducks":
+                v["ducks"] = self._ducks_view(token)
             if self.mode == "quiz" and self.phase in ("question", "reveal"):
                 v["quiz"] = {"index": self.q_i + 1, "total": len(self.questions), "question": self.q["text"],
                              "options": self.q["options"], "answered": len(self.answers),

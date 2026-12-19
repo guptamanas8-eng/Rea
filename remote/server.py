@@ -329,7 +329,8 @@ GAMES = Games()
 # what phones other than this one may POST: joining and playing, never TV control
 PLAYER_POSTS = {"/api/game/join", "/api/game/leave", "/api/game/guess", "/api/game/answer",
                 "/api/game/draw", "/api/game/draw/edit", "/api/game/race/input", "/api/game/race/action", "/api/game/boat/toot",
-                "/api/game/tug/tap", "/api/game/tug/team", "/api/game/tug/rename", "/api/game/tag/shot", "/api/game/tag/look"}
+                "/api/game/tug/tap", "/api/game/tug/team", "/api/game/tug/rename", "/api/game/tag/shot", "/api/game/tag/look",
+                "/api/game/ducks/shot", "/api/game/ducks/hit"}
 # what only the TV (or this phone) may POST: the race engine runs on the TV and reports back
 TV_POSTS = {"/api/game/race/hud", "/api/game/race/result", "/api/game/boat/hud", "/api/game/boat/result"}
 
@@ -344,7 +345,7 @@ def join_url():
         ip = local_ip()
     except OSError:
         return None
-    if GAMES.mode == "tag" and TLS_ON:
+    if GAMES.mode in ("tag", "ducks") and TLS_ON:
         return f"https://{ip}:{TLS_PORT}/play"
     return f"http://{ip}:{PORT}/play"
 
@@ -507,7 +508,7 @@ class Handler(BaseHTTPRequestHandler):
                 MP_STATE["state"] = "ready"
             return self.send(200, MP_STATE)
         if path in ("/race.js", "/boat.js", "/boat3d.js", "/toot.js", "/tug.js", "/vendor/three.module.min.js",
-                    "/tag_play.js", "/tag_body.js", "/tag_tv.js", "/tag_fx.js", "/vendor/cv.js", "/vendor/aruco.js"):
+                    "/tag_play.js", "/tag_body.js", "/tag_tv.js", "/tag_fx.js", "/ducks_tv.js", "/vendor/cv.js", "/vendor/aruco.js"):
             with open(os.path.join(HERE, "web", path[1:]), "rb") as f:
                 return self.send(200, f.read(), "text/javascript")
         if path == "/api/game/events":
@@ -666,6 +667,10 @@ class Handler(BaseHTTPRequestHandler):
         if action == "tag/shot":
             m = b.get("marker")
             return GAMES.tag_shot(t, None if m is None else int(m), b.get("pid"))
+        if action == "ducks/shot":
+            return GAMES.ducks_shot(t)
+        if action == "ducks/hit":
+            return GAMES.ducks_hit(t, str(b.get("shot") or ""), int(b.get("slot", -1)))
         if action == "tag/look":
             return GAMES.tag_look(t, b.get("look"))
         if action == "boat/toot":
@@ -759,7 +764,7 @@ def main():
     print(f"  remote and sketch pad: http://127.0.0.1:{PORT}  (open in this phone's browser)")
     print(f"  board for the TV:      http://{ip}:{PORT}/board")
     print(f"  games: players join at http://{ip}:{PORT}/play")
-    print(f"  Neon Tag (camera): https://{ip}:{TLS_PORT}/play" if tls else
+    print(f"  Neon Tag, Pixel Ducks (camera): https://{ip}:{TLS_PORT}/play" if tls else
           "  Neon Tag needs openssl for its secure page. In Termux: pkg install openssl-tool")
     threading.Thread(target=fetch_mediapipe, daemon=True).start()
     print("  Ctrl-C to stop")

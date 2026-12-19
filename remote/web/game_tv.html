@@ -56,6 +56,7 @@
 <script src="/vendor/aruco.js"></script>
 <script src="/tag_fx.js"></script>
 <script src="/tag_tv.js"></script>
+<script src="/ducks_tv.js"></script>
 <script src="/boat.js"></script>
 <script type="module" src="/boat3d.js"></script>
 </head>
@@ -64,8 +65,8 @@
 <script>
 const OPT_COLORS = ['#e53935', '#1e88e5', '#f9a825', '#43a047'];
 let view = null, strokes = [], cv = null, ctx = null, layoutKey = '', raceId = null, boatId = null;
-const TITLES = { draw: '✏️ Draw & Guess', quiz: '⚡ Quiz Buzzer', race: '🏍️ Highway Brawl', boat: '💨 Toot Boat', tug: '🪢 Tug of War', tag: '🎯 Neon Tag' };
-let tugOn = false, tagOn = false;
+const TITLES = { draw: '✏️ Draw & Guess', quiz: '⚡ Quiz Buzzer', race: '🏍️ Highway Brawl', boat: '💨 Toot Boat', tug: '🪢 Tug of War', tag: '🎯 Neon Tag', ducks: '🦆 Pixel Ducks' };
+let tugOn = false, tagOn = false, ducksOn = false;
 function postJson(path, body) { return fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => {}); }
 
 function h(tag, attrs, ...kids) {
@@ -120,6 +121,13 @@ function render(v) {
     return;
   }
   if (tagOn) { TagTV.stop(); tagOn = false; }
+  // Pixel Ducks: the retro lake, lobby to podium
+  if (v.mode === 'ducks' && v.ducks && ['lobby', 'ducks', 'over'].includes(v.phase)) {
+    if (!ducksOn) { const c = h('canvas', { id: 'race' }); app.replaceChildren(c); DucksTV.start(c); ducksOn = true; }
+    DucksTV.view(v);
+    return;
+  }
+  if (ducksOn) { DucksTV.stop(); ducksOn = false; }
   if (v.mode === 'boat' && v.phase === 'boat' && v.boat) {
     if (boatId === v.boat.id) return;
     boatId = v.boat.id;
@@ -228,6 +236,7 @@ function onEvent(ev) {
   else if (ev.type === 'boat_toot') { if (boatId) Boat.toot(ev.id, ev.seat, ev.power); }
   else if (ev.type === 'tug') { if (tugOn) Tug.event(ev); }
   else if (ev.type === 'tag_hit' || ev.type === 'tag_fx') { if (tagOn) TagTV.event(ev); }
+  else if (ev.type === 'duck_flash' || ev.type === 'duck_hit' || ev.type === 'duck_fx') { if (ducksOn) DucksTV.event(ev); }
   else if (ev.type === 'strokes') { strokes = ev.strokes; redraw(); }
   else if (ev.type === 'points') {
     let s = strokes.find(x => x.id === ev.id);

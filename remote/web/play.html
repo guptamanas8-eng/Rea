@@ -115,7 +115,7 @@ function connect() {
     const ev = JSON.parse(m.data);
     if (ev.type === 'view') { view = ev.view; if (token && ev.view.you === null) { token = null; store.set('tvgame-token', null); } render(); }
     else if (ev.type === 'tug') onTugEvent(ev);
-    else if (ev.type === 'tag_hit' || ev.type === 'tag_fx') { if (window.TagPlay) TagPlay.event(ev); }
+    else if (ev.type === 'tag_hit' || ev.type === 'tag_fx' || ev.type === 'duck_hit' || ev.type === 'duck_fx') { if (window.TagPlay) TagPlay.event(ev); }
   };
   es.onerror = () => { const a = document.getElementById('app'); if (!view) a.replaceChildren(h('h1', {}, 'Can\'t reach the game. Same Wi-Fi as the TV?')); };
 }
@@ -128,7 +128,7 @@ function joinScreen() {
     if (j.token) { token = j.token; store.set('tvgame-token', token); store.set('tvgame-name', n); buzz(30); connect(); }
   };
   name.onkeydown = e => { if (e.key === 'Enter') go(); };
-  return [h('h1', {}, { quiz: '⚡ Quiz Buzzer', race: '🏍️ Highway Brawl', boat: '💨 Toot Boat', tug: '🪢 Tug of War', tag: '🎯 Neon Tag' }[view && view.mode] || '✏️ Draw & Guess'),
+  return [h('h1', {}, { quiz: '⚡ Quiz Buzzer', race: '🏍️ Highway Brawl', boat: '💨 Toot Boat', tug: '🪢 Tug of War', tag: '🎯 Neon Tag', ducks: '🦆 Pixel Ducks' }[view && view.mode] || '✏️ Draw & Guess'),
     view && view.phase === 'idle' ? h('div', { class: 'card dim' }, 'No game is open yet. Ask the host to pick one.') :
     h('div', { class: 'card' }, h('div', { class: 'send' }, name, h('button', { class: 'primary', onclick: go }, 'Join')))];
 }
@@ -173,7 +173,7 @@ function render() {
   const v = view, app = document.getElementById('app');
   if (!v) return;
   // Neon Tag takes over the whole screen with the camera
-  if (v.mode === 'tag' && v.tag && token && v.you && ['lobby', 'tag', 'over'].includes(v.phase)) {
+  if (((v.mode === 'tag' && v.tag) || (v.mode === 'ducks' && v.ducks)) && token && v.you && ['lobby', 'tag', 'ducks', 'over'].includes(v.phase)) {
     lastKey = 'tag';
     TagPlay.update(v, { post, leave: () => post('leave', {}).then(() => { TagPlay.leave(); token = null; store.set('tvgame-token', null); connect(); }) });
     return;

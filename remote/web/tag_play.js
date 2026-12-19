@@ -12,6 +12,7 @@
   let view = null, api = null, me = null, myId = null, gotAt = 0, raf = 0, panelKey = '', wakeLock = null;
   let ammo = MAX_AMMO, reloadAt = 0, lastFire = 0, recoil = 0, shake = 0, dmg = 0, beams = [], sparks = [], pops = [], feed = [], hitMark = 0, hitKo = false, dents = [], holes = [], streaks = [];
   let lastBeep = -1;
+  let DUCK = false, builtDuck = null;   // Pixel Ducks reuses this whole screen: same gun, no people, reads the TV's flash instead
   const now = () => performance.now() / 1000;
   const $ = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -61,7 +62,8 @@
     cropCv = document.createElement('canvas'); cropCv.width = cropCv.height = N;
     cropCtx = cropCv.getContext('2d', { willReadFrequently: true });
     addEventListener('resize', size); size();
-    TagBody.load(m => { bodyMsg = m; renderPanel(true); }).then(() => { bodyMsg = ''; renderPanel(true); }, e => { bodyMsg = e.message; renderPanel(true); });
+    builtDuck = DUCK;
+    if (!DUCK) TagBody.load(m => { bodyMsg = m; renderPanel(true); }).then(() => { bodyMsg = ''; renderPanel(true); }, e => { bodyMsg = e.message; renderPanel(true); });
     raf = requestAnimationFrame(frame);
   }
   function size() { dpr = Math.min(2, devicePixelRatio || 1); W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr; }
@@ -203,7 +205,7 @@
   // elsewhere (iPhone) ask the player to turn the phone
   let lockTried = 0;
   function wantLandscape() {
-    if (now() - lockTried < 3 || W > H) return;
+    if (now() - lockTried < 3 || (W > H && document.fullscreenElement)) return;
     lockTried = now();
     try {
       const el = document.documentElement, go = () => { try { screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape').catch(() => {}); } catch (e) {} };
@@ -224,6 +226,7 @@
     if (t - lastFire < FIRE_GAP) return;
     if (reloadAt) { TagFX.sfx.empty(); return; }
     if (ammo <= 0) { TagFX.sfx.empty(); if (!practice) startReload(); return; }
+    if (DUCK) { duckFire(t, practice); return; }
     if (t - lastDet > 0.12) detect();
     const target = lock && t - lockSeen < LOCK_HOLD + 0.05 ? lock : null;
     // who exactly: a fresh look at the body under the crosshair
@@ -259,12 +262,83 @@
     });
     if (ammo === 0) setTimeout(startReload, 250);
   }
+  // ------------------------------------------------------------------ Pixel Ducks: read the TV's flash
+  // On a shot the TV goes black for a moment with a solid colour box on each duck. Sample a small patch of the
+  // camera under the crosshair for about a second and see whether one of the four target colours shows up.
+  const SLOT_HUE = [0, 60, 120, 222], SLOT_NAME = ['red', 'yellow', 'green', 'blue'];
+  let probe = null, probeCtx = null, duckShots = 0;
+  function patch() {
+    const vw = video.videoWidth, vh = video.videoHeight;
+    if (!vw || !vh) return null;
+    if (!probe) { probe = document.createElement('canvas'); probe.width = probe.height = 16; probeCtx = probe.getContext('2d', { willReadFrequently: true }); }
+    const side = Math.max(8, Math.min(vw, vh) * 0.07);
+    probeCtx.drawImage(video, vw / 2 - side / 2, vh / 2 - side / 2, side, side, 0, 0, 16, 16);
+    const d = probeCtx.getImageData(0, 0, 16, 16).data, counts = [0, 0, 0, 0];
+    let dark = 0, R = 0, G = 0, B = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i], g2 = d[i + 1], b = d[i + 2], mx = Math.max(r, g2, b), mn = Math.min(r, g2, b);
+      R += r; G += g2; B += b;
+      if (mx < 46) { dark++; continue; }
+      const sat = (mx - mn) / mx;
+      if (sat < 0.4 || mx < 80) continue;
+      let h = mx === r ? ((g2 - b) / (mx - mn)) % 6 : mx === g2 ? (b - r) / (mx - mn) + 2 : (r - g2) / (mx - mn) + 4;
+      h = (h * 60 + 360) % 360;
+      for (let k = 0; k < 4; k++) { const dh = Math.min(Math.abs(h - SLOT_HUE[k]), 360 - Math.abs(h - SLOT_HUE[k])); if (dh < 28) { counts[k]++; break; } }
+    }
+    const n = 256, best = counts.indexOf(Math.max(...counts));
+    return { slot: counts[best] >= n * 0.35 ? best : -1, share: counts[best] / n, dark: dark / n, rgb: [R / n, G / n, B / n] };
+  }
+  function duckFire(t, practice) {
+    const hx = W / 2 + (Math.random() - 0.5) * 8, hy = H / 2 + (Math.random() - 0.5) * 8;
+    ammo--; lastFire = t; recoil = 1; shake = Math.max(shake, 0.25);
+    beams.push({ t, to: [W / 2, H / 2], col: '#fff', hit: false });
+    TagFX.sfx.gun(); buzz(18); wantLandscape();
+    if (ammo === 0) setTimeout(practice ? () => { ammo = MAX_AMMO; TagFX.sfx.reload(); } : startReload, 300);
+    if (practice) { pop('Ducks fly when the host starts', '#ffd54d', 0.8); return; }
+    const base = patch(), shotNo = ++duckShots;
+    const req = api.post('ducks/shot', {});
+    const seen = [0, 0, 0, 0], end = t + 1.15;
+    let darkFrames = 0, done = false, lastTime = -1;
+    const finish = (slot) => {
+      if (done) return; done = true;
+      if (slot < 0) { if (shotNo === duckShots) pop(darkFrames >= 2 ? 'MISS' : 'AIM AT THE TV', darkFrames >= 2 ? '#ffffff' : '#ffd54d', darkFrames >= 2 ? 1 : 0.8); return; }
+      req.then(j => j && j.ok ? api.post('ducks/hit', { shot: j.shot, slot }) : null).then(j => {
+        if (!j) return;
+        if (j.hit) {
+          hitMark = now(); hitKo = !!j.gold; TagFX.sfx.hit(); buzz(j.gold ? [30, 40, 60] : 35); addHole(hx, hy, !!j.gold);
+          pop(j.gold ? 'GOLDEN DUCK! +2' : 'DUCK! +1', j.gold ? '#ffe14d' : '#ffffff', j.gold ? 1.5 : 1.2);
+        } else pop(j.why === 'gone' ? 'TOO LATE' : 'MISS', '#cfe6f2', 0.9);
+      });
+    };
+    const look = () => {
+      if (done || !root) return;
+      const tt = now();
+      if (tt > end) return finish(seen.indexOf(Math.max(...seen)) >= 0 && Math.max(...seen) >= 1 ? seen.indexOf(Math.max(...seen)) : -1);
+      const ct = video.currentTime;
+      if (ct !== lastTime) {   // only new camera frames
+        lastTime = ct;
+        const p = patch();
+        if (p) {
+          const moved = base ? Math.hypot(p.rgb[0] - base.rgb[0], p.rgb[1] - base.rgb[1], p.rgb[2] - base.rgb[2]) : 99;
+          if (p.dark > 0.55) darkFrames++;
+          if (p.slot >= 0 && (moved > 45 || (base && base.slot !== p.slot))) {
+            seen[p.slot] += p.share >= 0.6 ? 2 : 1;
+            if (seen[p.slot] >= 2) return finish(p.slot);
+          }
+        }
+      }
+      if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(look); else requestAnimationFrame(look);
+    };
+    look();
+  }
   function startReload() { if (reloadAt || ammo === MAX_AMMO || !playing()) return; reloadAt = now() + RELOAD; TagFX.sfx.reload(); }
   function pop(text, col, big) { pops.push({ text, col, t: now(), big: big || 1 }); }
 
   // ------------------------------------------------------------------ events from the server
   function onEvent(ev) {
     if (!root) return;
+    if (ev.type === 'duck_hit') { if (ev.by !== myId) { feed.push({ t: now(), text: `${ev.name} 🦆 +${ev.pts}` }); feed = feed.slice(-4); } return; }
+    if (ev.type === 'duck_fx') { if (ev.kind === 'round') { TagFX.sfx.beep(true); pop(`ROUND ${ev.round}`, '#ffd27a', 1.8); ammo = MAX_AMMO; reloadAt = 0; } return; }
     if (ev.type === 'tag_hit') {
       feed.push({ t: now(), text: `${ev.by_name} ⚡ ${ev.to_name}`, ko: ev.ko }); feed = feed.slice(-4);
       if (ev.to === myId) {
@@ -297,6 +371,8 @@
           : `<p>The host phone can't make a secure page yet. On the host phone, in Termux: <b>pkg install openssl-tool</b>, then restart the remote.</p>`);
     } else if (camState === 'error') {
       html = `<h1>CAMERA OFF</h1><p>${esc(camMsg)}</p><p>iPhone: Settings → Safari → Camera → Allow. Android: tap the icon left of the address → Permissions → Camera.</p><button class="btn" data-a="cam">Try again</button>`;
+    } else if (DUCK) {
+      html = duckPanel(stage);
     } else if (TagBody.state === 'failed') {
       html = `<h1>DETECTOR MISSING</h1><p>${esc(bodyMsg)}</p><button class="btn" data-a="reload">Try again</button>`;
     } else if (stage === 'over') {
@@ -330,12 +406,31 @@
     root.append(p); root.panel = p;
   }
 
+  function duckPanel(stage) {
+    const t = view.tag, lvl = ['Easy', 'Normal', 'Hard'][t.level] || '';
+    if (stage === 'over') {
+      const ranked = t.roster.slice().sort((a, b) => b.score - a.score), mine = ranked.findIndex(r => r.id === myId) + 1, r = me || {};
+      return `<h1>${mine === 1 ? '🏆 YOU WIN!' : 'GAME OVER'}</h1><p>You finished <b>#${mine}</b> of ${ranked.length}</p>
+        <div class="row"><span>Ducks</span><b>${r.hits || 0}</b></div><div class="row"><span>Points</span><b>${r.score || 0}</b></div>
+        <div class="row"><span>Shots</span><b>${r.shots || 0}</b></div><div class="row"><span>Accuracy</span><b>${r.acc == null ? '–' : r.acc + '%'}</b></div>
+        <p style="margin-top:14px">${ranked.map((x, i) => `${i + 1}. <span style="color:${x.color}">●</span> ${esc(x.name)} – ${x.score}`).join('<br>')}</p><p>Waiting for the host to play again…</p>`;
+    }
+    if (stage === 'lobby' && camState === 'on' && facing === 'environment') return null;
+    if (camState === 'on') return null;
+    return `<h1>PIXEL DUCKS</h1>
+      <p>${lvl} · ${t.rounds} rounds · ${t.per_round} ducks each</p>
+      <ol><li>Sit where you can see the whole TV.</li><li>Point your phone at a duck and <b>tap anywhere</b> to shoot. ${MAX_AMMO} shots, then reload.</li>
+      <li>The TV flashes when anyone shoots: that's how your phone sees what it hit.</li><li>Most ducks wins. A golden duck is worth 2.</li></ol>
+      ${camState === 'starting' ? '<p>Starting camera…</p>' : `<button class="btn" data-a="cam">${stage === 'lobby' ? 'Turn on the camera' : 'Turn on camera to play'}</button>`}
+      <p>Tip: turn the TV brightness up and keep the room lights as they are during the game.</p>`;
+  }
+
   // ------------------------------------------------------------------ drawing
   function frame() {
     raf = requestAnimationFrame(frame);
     const t = now();
-    if (camState === 'on' && t - lastDet > DET_EVERY) detect();
-    stepScan(t);
+    if (!DUCK && camState === 'on' && t - lastDet > DET_EVERY) detect();
+    if (!DUCK) stepScan(t);
     if (reloadAt && t >= reloadAt) { reloadAt = 0; ammo = MAX_AMMO; }
     const tg = view && view.tag;
     if (tg && tg.stage === 'countdown') {
@@ -403,7 +498,7 @@
       const r = Math.min(W, H) * 0.12, cx0 = W / 2, cy0 = H * 0.42, ang = -Math.PI / 2 * Math.min(1, (t % 2) / 1.2);
       g.save(); g.translate(cx0, cy0); g.rotate(ang); g.strokeStyle = '#00e5ff'; g.lineWidth = 4; roundRect(-r * 0.55, -r, r * 1.1, r * 2, 10); g.stroke(); g.restore();
       text('TURN YOUR PHONE SIDEWAYS', W / 2, H * 0.62, 20, '#fff', 'center', 900);
-      text('Neon Tag plays in landscape. Tap to try full screen.', W / 2, H * 0.62 + 30, 14, '#9fdcff', 'center', 700);
+      text((DUCK ? 'Pixel Ducks' : 'Neon Tag') + ' plays in landscape. Tap to try full screen.', W / 2, H * 0.62 + 30, 14, '#9fdcff', 'center', 700);
       text('iPhone: turn off Portrait Orientation Lock in Control Centre.', W / 2, H * 0.62 + 54, 12, '#7fa8bd', 'center', 600);
     }
   }
@@ -653,8 +748,10 @@
     }
     // timer and score
     const left = Math.max(0, tg.left - (t - gotAt));
-    if (tg.stage === 'play') text(`${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`, W / 2, T, 22, left < 15 ? '#ff3b6b' : '#fff', 'center', 900);
-    if (me) text(`${me.score} PTS`, W - pad, T + 38, 15, '#fff', 'right', 900);
+    if (DUCK && tg.round) text(`ROUND ${tg.round}/${tg.rounds}`, W / 2, T, 18, '#ffd27a', 'center', 900);
+    if (DUCK && tg.stage === 'break') { text('ROUND CLEAR!', W / 2, H * 0.32, 40, '#ffd27a', 'center', 900); text(`Next round in ${Math.ceil(left)}`, W / 2, H * 0.32 + 44, 18, '#fff', 'center', 800); }
+    if (!DUCK && tg.stage === 'play') text(`${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`, W / 2, T, 22, left < 15 ? '#ff3b6b' : '#fff', 'center', 900);
+    if (me) text(DUCK ? `🦆 ${me.hits || 0}   ${me.score} PTS` : `${me.score} PTS`, W - pad, T + 38, 15, '#fff', 'right', 900);
     if (tg.style === 1 && tg.team_score && me && me.team) {
       const mine = tg.team_score[me.team], theirs = tg.team_score[me.team === 'A' ? 'B' : 'A'];
       text(`TEAM ${me.team === 'A' ? 'BLUE' : 'RED'}  ${mine} – ${theirs}`, W / 2, T + 26, 14, me.team === 'A' ? '#4fc3ff' : '#ff5a6e', 'center', 900);
@@ -677,7 +774,7 @@
     if (tg.stage === 'countdown') {
       const n = Math.ceil(left);
       text(n > 0 ? String(n) : 'GO!', W / 2, H * 0.32, 90, '#fff', 'center', 900);
-      text('GET READY', W / 2, H * 0.32 + 64, 18, '#9fdcff', 'center', 900);
+      text(DUCK ? 'AIM AT THE TV' : 'GET READY', W / 2, H * 0.32 + 64, 18, '#9fdcff', 'center', 900);
     }
     if (tg.stage === 'play' && me && (me.down || me.out)) {
       g.fillStyle = 'rgba(40,0,10,.35)'; g.fillRect(0, 0, W, H);
@@ -703,12 +800,16 @@
   // ------------------------------------------------------------------ entry points from play.html
   window.TagPlay = {
     update(v, a) {
+      const duck = v.mode === 'ducks';
+      if (duck) v = Object.assign({}, v, { tag: v.ducks });
+      if (root && builtDuck !== duck) teardown();
+      DUCK = duck;
       api = a; view = v; gotAt = now(); myId = v.you && v.you.id;
       me = v.tag.roster.find(r => r.id === myId) || null;
       if (me) me.score = (v.players.find(p => p.id === myId) || {}).score || me.score;
       build();
       if (!window.isSecureContext || !navigator.mediaDevices) camState = 'insecure';
-      else if (v.tag.stage === 'countdown' || v.tag.stage === 'play') { if (scanning) scanning = false; if (camState === 'off' || facing !== 'environment') startCam('environment'); }
+      else if (['countdown', 'play', 'break'].includes(v.tag.stage)) { if (scanning) scanning = false; if (camState === 'off' || facing !== 'environment') startCam('environment'); }
       if (v.phase === 'lobby') { ammo = MAX_AMMO; reloadAt = 0; }
       renderPanel(false);
     },
