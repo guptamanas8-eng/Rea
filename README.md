@@ -187,7 +187,7 @@ Party games, with everyone's phone as the controller. Players need nothing insta
   - Works on Android Chrome and iPhone Safari. Play in good light, with players clearly in view (not too far away).
     The TV's bonus target is read with js-aruco2 (MIT, bundled in `remote/web/vendor/`).
 - **Pixel Ducks** (1–8 players): an original retro duck shoot on the TV, drawn at 320×180 with chunky pixels: a dusk
-  lake with reeds, a pier and a setting sun. Ducks take off from the reeds, zig-zag about and fly away if nobody gets
+  lake with reeds, a pier and a setting sun. Ducks fly in from every side, zig-zag across the whole sky and fly away if nobody gets
   them. Each phone is the same gun as Neon Tag (pistol, shot sound, 20 shots and reload, bullet holes, full-screen
   landscape): point it at a duck on the TV and tap. Most ducks wins; a rare **golden duck** is faster and worth 2.
   - **How the phone knows what it hit:** each flying duck sits in a glowing ring of its own colour (green, cyan or

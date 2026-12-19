@@ -12,7 +12,7 @@
   let view = null, api = null, me = null, myId = null, gotAt = 0, raf = 0, panelKey = '', wakeLock = null;
   let ammo = MAX_AMMO, reloadAt = 0, lastFire = 0, recoil = 0, shake = 0, dmg = 0, beams = [], sparks = [], pops = [], feed = [], hitMark = 0, hitKo = false, dents = [], holes = [], streaks = [];
   let lastBeep = -1;
-  let DUCK = false, builtDuck = null;   // Pixel Ducks reuses this whole screen: same gun, no people, reads the ring colour round each duck instead
+  let DUCK = false, builtDuck = null, lastTf = '';   // Pixel Ducks reuses this whole screen: same gun, no people, reads the ring colour round each duck instead
   const now = () => performance.now() / 1000;
   const $ = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -21,7 +21,7 @@
   // ------------------------------------------------------------------ setup
   const CSS = `
   #tagroot { position:fixed; inset:0; z-index:50; background:#000; overflow:hidden; touch-action:none; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; font-family:system-ui, -apple-system, sans-serif; color:#e6f7ff; }
-  #tagroot video { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; transition:filter .4s, transform .08s; }
+  #tagroot video { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; transition:filter .4s; will-change:transform; }
   #tagroot video.down { filter:grayscale(1) brightness(.45) contrast(1.1); }
   #tagroot canvas.hud { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; background:transparent; border-radius:0; aspect-ratio:auto; display:block; }
   #tagroot .sw { display:inline-block; width:26px; height:26px; border-radius:50%; margin:0 3px; border:2px solid rgba(255,255,255,.6); vertical-align:middle; }
@@ -66,7 +66,8 @@
     if (!DUCK) TagBody.load(m => { bodyMsg = m; renderPanel(true); }).then(() => { bodyMsg = ''; renderPanel(true); }, e => { bodyMsg = e.message; renderPanel(true); });
     raf = requestAnimationFrame(frame);
   }
-  function size() { dpr = Math.min(2, devicePixelRatio || 1); W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr; }
+  const ANDROID = /Android/i.test(navigator.userAgent);
+  function size() { dpr = Math.min(ANDROID ? 1.5 : 2, devicePixelRatio || 1); W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr; }
   function teardown() {
     if (!root) return;
     cancelAnimationFrame(raf); stopCam(); root.remove(); root = null; panelKey = '';
@@ -82,7 +83,7 @@
     if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { camState = 'insecure'; renderPanel(true); return; }
     camState = 'starting'; facing = want; renderPanel(true);
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: want }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: want }, width: { ideal: DUCK ? 960 : 1280 }, height: { ideal: DUCK ? 540 : 720 }, frameRate: { ideal: 30 } } });
       video.srcObject = stream; await video.play();
       camState = 'on'; camMsg = ''; tracks = []; lock = null;
       try { if (navigator.wakeLock && !wakeLock) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
@@ -203,10 +204,11 @@
   // ------------------------------------------------------------------ firing
   // the game plays sideways: lock to landscape where the browser allows it (Android, in full screen);
   // elsewhere (iPhone) ask the player to turn the phone
-  let lockTried = 0;
+  let lockTried = 0, lockTries = 0;
   function wantLandscape() {
-    if (now() - lockTried < 3 || (W > H && document.fullscreenElement)) return;
-    lockTried = now();
+    if (document.fullscreenElement) lockTries = 0;
+    if (now() - lockTried < 3 || (W > H && document.fullscreenElement) || lockTries >= 4) return;   // give up quietly where it never works
+    lockTried = now(); lockTries++;
     try {
       const el = document.documentElement, go = () => { try { screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape').catch(() => {}); } catch (e) {} };
       if (!document.fullscreenElement && el.requestFullscreen) el.requestFullscreen({ navigationUI: 'hide' }).then(go, go); else go();
@@ -289,34 +291,38 @@
     const hx = W / 2 + (Math.random() - 0.5) * 8, hy = H / 2 + (Math.random() - 0.5) * 8;
     ammo--; lastFire = t; recoil = 1; shake = Math.max(shake, 0.25);
     beams.push({ t, to: [W / 2, H / 2], col: '#fff', hit: false });
-    TagFX.sfx.gun(); buzz(18); wantLandscape();
+    TagFX.sfx.gun(); buzz(18);
     if (ammo === 0) setTimeout(practice ? () => { ammo = MAX_AMMO; TagFX.sfx.reload(); } : startReload, 300);
-    // look at the next few camera frames (about a tenth of a second) and vote
+    // Read the frame on screen right now: what the player is looking at when they tap. Only when it's unclear,
+    // look at one or two more camera frames (at most about a tenth of a second).
     const votes = [0, 0, 0];
-    let frames = 0, lastTime = -1, done = false;
+    let frames = 0, lastTime = video.currentTime, done = false;
     const send = slot => {
       if (done) return; done = true;
       if (practice) { pop(slot >= 0 ? 'ON TARGET' : 'NO DUCK THERE', slot >= 0 ? '#7CFC9A' : '#cfe6f2', 0.9); return; }
+      if (slot >= 0) { hitMark = now(); TagFX.sfx.hit(); addHole(hx, hy, false); buzz(35); }   // feel it at once; the remote confirms
       api.post('ducks/shot', { slot }).then(j => {
         if (!j || !j.ok) return;
-        if (j.hit) {
-          hitMark = now(); hitKo = !!j.gold; TagFX.sfx.hit(); buzz(j.gold ? [30, 40, 60] : 35); addHole(hx, hy, !!j.gold);
-          pop(j.gold ? 'GOLDEN DUCK! +2' : 'DUCK! +1', j.gold ? '#ffe14d' : '#ffffff', j.gold ? 1.5 : 1.2);
-        } else pop('MISS', '#cfe6f2', 0.9);
+        if (j.hit) pop(j.gold ? 'GOLDEN DUCK! +2' : 'DUCK! +1', j.gold ? '#ffe14d' : '#ffffff', j.gold ? 1.5 : 1.2);
+        else pop(slot >= 0 ? 'TOO LATE' : 'MISS', '#cfe6f2', 0.9);
       });
     };
+    const first = patch();
+    if (first && first.slot >= 0 && first.share >= 0.28) { send(first.slot); wantLandscape(); return; }
+    if (first && first.slot >= 0) votes[first.slot]++;
     const look = () => {
       if (done || !root) return;
       const ct = video.currentTime;
       if (ct !== lastTime) {
         lastTime = ct; frames++;
         const p = patch();
-        if (p && p.slot >= 0) { votes[p.slot] += p.share >= 0.4 ? 2 : 1; if (votes[p.slot] >= 2) return send(p.slot); }
+        if (p && p.slot >= 0) { votes[p.slot] += p.share >= 0.28 ? 2 : 1; if (votes[p.slot] >= 2) return send(p.slot); }
       }
-      if (frames >= 4 || now() - t > 0.25) { const m = Math.max(...votes); return send(m > 0 ? votes.indexOf(m) : -1); }
+      if (frames >= 2 || now() - t > 0.12) { const m = Math.max(...votes); return send(m > 0 ? votes.indexOf(m) : -1); }
       if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(look); else requestAnimationFrame(look);
     };
     look();
+    wantLandscape();
   }
   function startReload() { if (reloadAt || ammo === MAX_AMMO || !playing()) return; reloadAt = now() + RELOAD; TagFX.sfx.reload(); }
   function pop(text, col, big) { pops.push({ text, col, t: now(), big: big || 1 }); }
@@ -428,7 +434,9 @@
     recoil *= 0.82; shake *= 0.9; dmg *= 0.94;
     video.classList.toggle('down', !!(me && (me.down || me.out)) && tg && tg.stage === 'play');
     const sx = (Math.random() - 0.5) * shake * 14, sy = (Math.random() - 0.5) * shake * 14 + recoil * 6;
-    video.style.transform = `translate(${sx}px,${sy}px) scale(${1 + recoil * 0.012})` + (facing === 'user' ? ' scaleX(-1)' : '');
+    const moving = shake > 0.01 || recoil > 0.01;
+    const tf = (moving ? `translate(${sx.toFixed(1)}px,${sy.toFixed(1)}px) scale(${(1 + recoil * 0.012).toFixed(4)})` : 'none') + (facing === 'user' ? ' scaleX(-1)' : '');
+    if (tf !== lastTf) { video.style.transform = tf; lastTf = tf; }
     root.reloadBtn.style.display = playing() ? '' : 'none';
     root.stopBtn.style.display = practising() ? '' : 'none';
   }

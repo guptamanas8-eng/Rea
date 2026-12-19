@@ -454,6 +454,11 @@ def check_points(raw):
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "tv-remote"
+    # keep connections open between requests: each game action (a shot, a tap) then skips a fresh connection and,
+    # on the secure page, a fresh TLS handshake, which is slow on many Android phones
+    protocol_version = "HTTP/1.1"
+    timeout = 120
+    disable_nagle_algorithm = True   # send small replies at once (no 40 ms wait between headers and body)
 
     def log_message(self, fmt, *args):
         pass
@@ -552,6 +557,7 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         from_tv = self.client_address[0] == SERIAL.rsplit(":", 1)[0]
         if not self.is_local() and path not in PLAYER_POSTS and not (from_tv and path in TV_POSTS):
+            self.close_connection = True   # its body is left unread, so don't reuse this connection
             return self.send(403, {"error": "only the phone running the server can control the TV"})
         try:
             n = int(self.headers.get("Content-Length") or 0)
@@ -560,8 +566,10 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n) or b"{}")
             result = self.route(urlparse(self.path).path, body)
         except PermissionError as e:
+            self.close_connection = True
             return self.send(403, {"ok": False, "error": str(e)})
         except (ValueError, TypeError, KeyError, IndexError) as e:
+            self.close_connection = True
             return self.send(400, {"ok": False, "error": str(e)})
         if result is None:
             return self.send(404, {"error": "not found"})
@@ -712,6 +720,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.close_connection = True
         self.end_headers()
 
         def write(ev):
@@ -726,6 +736,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.close_connection = True
         self.end_headers()
         try:
             seq, state = SKETCH.snapshot()

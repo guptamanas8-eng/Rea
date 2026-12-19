@@ -1,5 +1,5 @@
 // Pixel Ducks, TV side: a retro dusk lake drawn at 320x180 and blown up with hard pixels.
-// Ducks take off from the reeds, zig-zag about and fly away if nobody gets them. Each flying duck wears a
+// Ducks fly in from every side (the reeds, the left and right edges, the top), zig-zag about and fly away if nobody gets them. Each flying duck wears a
 // glowing ring in its own colour (green, cyan or blue, colours the lake scene never uses): a phone's camera reads
 // which ring is under its crosshair when it fires. All art and sounds are drawn and synthesised in code here;
 // text uses Press Start 2P (SIL Open Font License, web/fonts/).
@@ -204,33 +204,46 @@
     const r = rng(d.seed);
     const k = {
       id: d.id, slot: d.slot, gold: d.gold, plume: Math.floor(r() * 3), phase: r(), r,
-      x: 50 + r() * 220, y: 156, vx: 0, vy: 0, speed: d.speed, turn: 0, mode: 'fly', modeAt: 0, live: true,
+      x: 0, y: 0, vx: 0, vy: 0, speed: d.speed, turn: 0, mode: 'fly', modeAt: 0, live: true, entering: true,
     };
-    newHeading(k, true);
+    // come in from anywhere: the reeds, either side, or down from the top
+    const e = r(), sp = d.speed;
+    if (e < 0.3) { k.x = 40 + r() * 240; k.y = 160; }
+    else if (e < 0.55) { k.x = -20; k.y = 30 + r() * 100; }
+    else if (e < 0.8) { k.x = LW + 20; k.y = 30 + r() * 100; }
+    else { k.x = 40 + r() * 240; k.y = -16; }
+    // head toward a random point in the middle of the sky
+    const tx = 70 + r() * 180, ty = 45 + r() * 70, dx = tx - k.x, dy = ty - k.y, l = Math.hypot(dx, dy) || 1;
+    k.vx = dx / l * sp; k.vy = dy / l * sp; k.turn = 0.8 + r() * 0.8;
+    k.out = r() < 0.5 ? 'up' : r() < 0.5 ? 'left' : 'right';   // which way it leaves if nobody hits it
     return k;
   }
-  function newHeading(k, first) {
+  function newHeading(k) {   // a new zig-zag in any direction, leaning back toward the middle when near an edge
     const r = k.r;
-    if (first) {   // climb out of the reeds toward the middle of the screen
-      const ang = (0.28 + r() * 0.16) * Math.PI, dir = k.x < LW / 2 ? 1 : -1;
-      k.vx = Math.cos(ang) * k.speed * dir; k.vy = -Math.sin(ang) * k.speed;
-    } else {       // a new zig-zag: mostly sideways and up, sometimes dipping back down
-      const ang = (0.1 + r() * 0.8) * Math.PI;
-      k.vx = Math.cos(ang) * k.speed; k.vy = -Math.sin(ang) * k.speed * (k.y < 70 && r() < 0.55 ? -1 : 1);
-    }
+    let ang = r() * Math.PI * 2;
+    const cx = LW / 2 - k.x, cy = 85 - k.y;
+    if (Math.hypot(cx, cy) > 70 && r() < 0.6) ang = Math.atan2(cy, cx) + (r() - 0.5) * 1.2;
+    k.vx = Math.cos(ang) * k.speed; k.vy = Math.sin(ang) * k.speed * 0.8;
     k.turn = 0.6 + r() * 1.0;
   }
   function step(k, dt, t) {
     if (k.mode === 'fly') {
-      k.turn -= dt; if (k.turn <= 0) newHeading(k, false);
       k.x += k.vx * dt; k.y += k.vy * dt;
+      if (k.entering) {   // fly straight in until well inside the screen
+        if (k.x > 30 && k.x < LW - 30 && k.y > 34 && k.y < 132) k.entering = false;
+        return true;
+      }
+      k.turn -= dt; if (k.turn <= 0) newHeading(k);
       if (k.x < 22) { k.x = 22; k.vx = Math.abs(k.vx); }
       if (k.x > LW - 22) { k.x = LW - 22; k.vx = -Math.abs(k.vx); }
-      if (k.y < 36) { k.y = 36; k.vy = Math.abs(k.vy); }
-      if (k.y > 122 && k.vy > 0) { k.vy = -Math.abs(k.vy); }
+      if (k.y < 30) { k.y = 30; k.vy = Math.abs(k.vy); }
+      if (k.y > 138) { k.y = 138; k.vy = -Math.abs(k.vy); }
     } else if (k.mode === 'escape') {
-      k.x += k.vx * dt * 0.4; k.y -= k.speed * 1.8 * dt;
-      if (k.y < -30) return false;
+      const f = k.speed * 1.9 * dt;
+      if (k.out === 'left') { k.x -= f; k.vx = -1; k.y -= f * 0.3; }
+      else if (k.out === 'right') { k.x += f; k.vx = 1; k.y -= f * 0.3; }
+      else { k.x += k.vx * dt * 0.4; k.y -= f; }
+      if (k.y < -30 || k.x < -30 || k.x > LW + 30) return false;
     } else if (k.mode === 'hit') {
       if (t - k.modeAt > 0.4) { k.mode = 'fall'; k.modeAt = t; k.vy = 20; }
     } else if (k.mode === 'fall') {
@@ -343,6 +356,18 @@
     }
     // move everything
     for (const [id, k] of ducks) if (!step(k, dt, t)) ducks.delete(id);
+    // keep rings from overlapping, so a shot at one duck can't read another duck's colour
+    const fl = [...ducks.values()].filter(k => k.live && k.mode === 'fly');
+    for (let i = 0; i < fl.length; i++) for (let j = i + 1; j < fl.length; j++) {
+      const a = fl[i], b = fl[j], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1;
+      if (d < 44) {
+        const push = (44 - d) / 2, ux = dx / d, uy = dy / d;
+        a.x -= ux * push; a.y -= uy * push; b.x += ux * push; b.y += uy * push;
+        const da = a.vx * ux + a.vy * uy, db = b.vx * ux + b.vy * uy;   // bounce off each other if heading together
+        if (da > 0) { a.vx -= 2 * ux * da; a.vy -= 2 * uy * da; }
+        if (db < 0) { b.vx -= 2 * ux * db; b.vy -= 2 * uy * db; }
+      }
+    }
     // decorative ducks in the lobby and on the podium
     if (stage === 'lobby' || stage === 'over') {
       if (deco.length < 2 && Math.random() < 0.01) { const k = spawnLocal({ id: 'd' + t, slot: Math.floor(Math.random() * 3), seed: Math.floor(Math.random() * 1e9), speed: 40, gold: false }); deco.push(k); }
