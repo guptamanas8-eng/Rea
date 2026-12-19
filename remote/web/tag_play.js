@@ -1,15 +1,17 @@
-// Neon Tag, phone side: the camera is your blaster. Players wear square tags; when a tag sits under
-// the crosshair the sights lock on, and a trigger pull sends that tag's number to the server, which
-// decides the hit. Everything on screen is drawn here: AR brackets that follow each tag, the beam,
-// the blaster, hit markers, damage, shields, respawn. Works in Chrome on Android and Safari on iPhone.
+// Neon Tag, phone side: the camera is your blaster. It finds the people in view (TagBody, tag_body.js),
+// tells who is who from the outfit each player scanned in the lobby, and when someone is under the
+// crosshair the sights lock on; a trigger pull tells the server who was hit. Everything on screen is
+// drawn here: AR outlines that follow each body, the beam, the blaster, hit markers, damage, shields,
+// respawn. Works in Chrome on Android and Safari on iPhone.
 (function () {
   'use strict';
-  const MAX_AMMO = 10, RELOAD = 1.5, FIRE_GAP = 0.2, CROP = 0.62, N = 400, DET_EVERY = 0.065, LOCK_HOLD = 0.2;
+  const MAX_AMMO = 10, RELOAD = 1.5, FIRE_GAP = 0.2, CROP = 0.62, N = 400, DET_EVERY = 0.066, LOCK_HOLD = 0.25, SCAN_N = 10;
   let root = null, video, cv, g, W = 0, H = 0, dpr = 1, stream = null, camState = 'off', camMsg = '';
-  let det = null, cropCv, cropCtx, lastDet = 0, markers = [], lock = null, lockSeen = 0, lockSound = 0;
+  let det = null, cropCv, cropCtx, lastDet = 0, lastAr = 0, markers = [], tracks = [], lock = null, lockSeen = 0, lockSound = 0;
+  let facing = 'environment', scanning = false, scanSigs = [], scanAt = 0, bodyMsg = '';
   let view = null, api = null, me = null, myId = null, gotAt = 0, raf = 0, panelKey = '', wakeLock = null;
   let ammo = MAX_AMMO, reloadAt = 0, lastFire = 0, recoil = 0, shake = 0, dmg = 0, beams = [], sparks = [], pops = [], feed = [], hitMark = 0, hitKo = false;
-  let lastBeep = -1, tagOverlay = null;
+  let lastBeep = -1;
   const now = () => performance.now() / 1000;
   const $ = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -20,7 +22,8 @@
   #tagroot { position:fixed; inset:0; z-index:50; background:#000; overflow:hidden; touch-action:none; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; font-family:system-ui, -apple-system, sans-serif; color:#e6f7ff; }
   #tagroot video { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; transition:filter .4s, transform .08s; }
   #tagroot video.down { filter:grayscale(1) brightness(.45) contrast(1.1); }
-  #tagroot canvas.hud { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+  #tagroot canvas.hud { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; background:transparent; border-radius:0; aspect-ratio:auto; display:block; }
+  #tagroot .sw { display:inline-block; width:26px; height:26px; border-radius:50%; margin:0 3px; border:2px solid rgba(255,255,255,.6); vertical-align:middle; }
   #tagroot .panel { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:min(92vw,440px); max-height:88vh; overflow:auto; box-sizing:border-box;
     background:rgba(8,14,24,.86); -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px); border:1px solid rgba(0,229,255,.35); border-radius:20px; padding:20px; text-align:center;
     box-shadow:0 0 40px rgba(0,229,255,.18), inset 0 0 30px rgba(0,229,255,.06); }
@@ -38,9 +41,7 @@
   #tagroot .tb button { font:inherit; font-size:13px; font-weight:700; padding:8px 12px; border-radius:20px; border:1px solid rgba(255,255,255,.25); background:rgba(0,0,0,.4); color:#fff; }
   #tagroot .reload { position:absolute; left:14px; bottom:max(16px, env(safe-area-inset-bottom)); z-index:3; font:inherit; font-weight:900; font-size:14px; letter-spacing:1px;
     padding:12px 16px; border-radius:14px; border:1px solid rgba(0,229,255,.5); background:rgba(0,20,30,.55); color:#9ff6ff; }
-  #tagshow { position:fixed; inset:0; z-index:60; background:#fff; display:flex; flex-direction:column; align-items:center; justify-content:center; color:#111; font-family:system-ui, sans-serif; }
-  #tagshow .mk2 { width:min(86vw,86vh); aspect-ratio:1; } #tagshow .mk2 svg { width:100%; height:100%; display:block; }
-  #tagshow div.n { font-size:28px; font-weight:900; margin:10px; }`;
+`;
 
   function build() {
     if (root) return;
@@ -49,9 +50,9 @@
     video = $('video'); video.setAttribute('playsinline', ''); video.setAttribute('webkit-playsinline', ''); video.muted = true; video.autoplay = true;
     cv = $('canvas', 'hud'); g = cv.getContext('2d');
     const tb = $('div', 'tb');
-    const showBtn = $('button', null, 'My tag'); showBtn.onclick = e => { e.stopPropagation(); showTag(); };
     const leaveBtn = $('button', null, 'Leave'); leaveBtn.onclick = e => { e.stopPropagation(); if (confirm('Leave the game?')) api.leave(); };
-    tb.append(showBtn, leaveBtn);
+    const stopBtn = $('button', null, 'Done practising'); stopBtn.onclick = e => { e.stopPropagation(); stopCam(); renderPanel(true); };
+    tb.append(stopBtn, leaveBtn); root.stopBtn = stopBtn;
     const rl = $('button', 'reload', 'RELOAD'); rl.onpointerdown = e => { e.stopPropagation(); startReload(); };
     root.append(video, cv, tb, rl);
     root.panel = null; root.reloadBtn = rl;
@@ -60,6 +61,7 @@
     cropCv = document.createElement('canvas'); cropCv.width = cropCv.height = N;
     cropCtx = cropCv.getContext('2d', { willReadFrequently: true });
     addEventListener('resize', size); size();
+    TagBody.load(m => { bodyMsg = m; renderPanel(true); }).then(() => { bodyMsg = ''; renderPanel(true); }, e => { bodyMsg = e.message; renderPanel(true); });
     raf = requestAnimationFrame(frame);
   }
   function size() { dpr = Math.min(2, devicePixelRatio || 1); W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr; }
@@ -71,15 +73,17 @@
   }
 
   // ------------------------------------------------------------------ camera
-  async function startCam() {
-    if (camState === 'on' || camState === 'starting') return;
+  async function startCam(want) {
+    want = want || 'environment';
+    if ((camState === 'on' || camState === 'starting') && facing === want) return;
+    if (camState === 'on') stopCam();
     if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { camState = 'insecure'; renderPanel(true); return; }
-    camState = 'starting'; renderPanel(true);
+    camState = 'starting'; facing = want; renderPanel(true);
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: want }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } });
       video.srcObject = stream; await video.play();
-      camState = 'on'; camMsg = '';
-      try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+      camState = 'on'; camMsg = ''; tracks = []; lock = null;
+      try { if (navigator.wakeLock && !wakeLock) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
       if (!det) det = new AR.Detector({ dictionaryName: 'ARUCO_MIP_36h12', maxHammingDistance: 4 });
     } catch (e) {
       camState = 'error';
@@ -88,42 +92,101 @@
     }
     renderPanel(true);
   }
-  function stopCam() { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; camState = 'off'; if (video) video.srcObject = null; }
+  function stopCam() { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; camState = 'off'; tracks = []; lock = null; if (video) video.srcObject = null; }
+
+  // ------------------------------------------------------------------ outfit scan (lobby, selfie camera)
+  function startScan() { scanning = true; scanSigs = []; scanAt = 0; startCam('user'); }
+  function stepScan(t) {
+    if (!scanning || camState !== 'on' || facing !== 'user' || t - scanAt < 0.15) return;
+    const big = tracks.slice().sort((a, b) => (b.box[2] - b.box[0]) - (a.box[2] - a.box[0]))[0];
+    if (!big) return;
+    scanAt = t;
+    const sig = TagBody.signature(video, big.f);
+    if (sig) scanSigs.push(sig);
+    if (scanSigs.length >= SCAN_N) {
+      const look = TagBody.average(scanSigs);
+      scanning = false; stopCam();
+      api.post('tag/look', { look }).then(j => { if (j && j.ok) { TagFX.sfx.respawn(); buzz(40); } });
+      if (me) me.look = look;
+      renderPanel(true);
+    }
+  }
+  function swatches(look) {   // the strongest colours in an outfit scan, for the lobby
+    if (!look) return '';
+    const col = i => i < 24 ? `hsl(${(i % 12) * 30 + 15},80%,${i < 12 ? 30 : 58}%)` : ['#111', '#888', '#f4f4f4'][i - 24];
+    return look.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0]).filter(x => x[0] > 0.08).slice(0, 3)
+      .map(([, i]) => `<span class="sw" style="background:${col(i)}"></span>`).join('');
+  }
 
   // ------------------------------------------------------------------ detection
-  function vmap() {   // video pixels -> screen pixels for object-fit: cover
-    const vw = video.videoWidth, vh = video.videoHeight, s = Math.max(W / vw, H / vh);
-    return { s, ox: (W - vw * s) / 2, oy: (H - vh * s) / 2, vw, vh };
+  function vmap() {   // video pixels -> screen pixels for object-fit: cover (mirrored for the selfie camera)
+    const vw = video.videoWidth, vh = video.videoHeight, s = Math.max(W / vw, H / vh), ox = (W - vw * s) / 2, oy = (H - vh * s) / 2;
+    const mir = facing === 'user';
+    return { s, ox, oy, vw, vh, pt: (x, y) => [mir ? W - (x * s + ox) : x * s + ox, y * s + oy] };
   }
-  function validIds() {
-    const t = view && view.tag, ids = new Map();
-    if (!t) return ids;
-    for (const r of t.roster) if (r.id !== myId && r.tag) ids.set(r.tag, r);
-    if (t.drone) ids.set(t.drone_tag, { drone: t.drone });
-    return ids;
+  function others() { const t = view && view.tag; return t ? t.roster.filter(r => r.id !== myId) : []; }
+  function isAlly(r) { return r && r.team && me && me.team && r.team === me.team; }
+  // who is this? the closest outfit scan, or the only opponent there is
+  function identify(sig) {
+    const cand = others();
+    const scored = cand.filter(r => r.look).map(r => ({ r, s: TagBody.similarity(sig, r.look) })).sort((a, b) => b.s - a.s);
+    const best = scored[0], second = scored[1];
+    if (best && best.s >= 0.42 && (!second || best.s - second.s >= 0.06)) return { who: best.r, sure: true };
+    const foes = cand.filter(r => !isAlly(r) && !r.out);
+    if (foes.length === 1) return { who: foes[0], sure: false };
+    if (best && best.s >= 0.3 && (!second || best.s - second.s >= 0.12)) return { who: best.r, sure: false };
+    return null;
   }
   function detect() {
-    if (camState !== 'on' || !video.videoWidth || !det) return;
-    const m = vmap(), side = Math.min(m.vw, m.vh) * CROP, sx = (m.vw - side) / 2, sy = (m.vh - side) / 2, k = side / N;
-    cropCtx.drawImage(video, sx, sy, side, side, 0, 0, N, N);
-    let found;
-    try { found = det.detect(cropCtx.getImageData(0, 0, N, N)); } catch (e) { found = []; }
-    const ids = validIds(), cx = W / 2, cy = H / 2;
-    markers = [];
+    if (camState !== 'on' || !video.videoWidth) return;
+    const t = now(), m = vmap(), cx = W / 2, cy = H / 2;
+    lastDet = t;
+    // people
+    const found = TagBody.detect(video), next = [];
     for (const f of found) {
-      const who = ids.get(f.id); if (!who) continue;
-      const pts = f.corners.map(c => [(sx + c.x * k) * m.s + m.ox, (sy + c.y * k) * m.s + m.oy]);
-      const mx = pts.reduce((a, p) => a + p[0], 0) / 4, my = pts.reduce((a, p) => a + p[1], 0) / 4;
-      const sz = (Math.hypot(pts[0][0] - pts[2][0], pts[0][1] - pts[2][1]) + Math.hypot(pts[1][0] - pts[3][0], pts[1][1] - pts[3][1])) / 2 / Math.SQRT2;
-      markers.push({ id: f.id, who, pts, x: mx, y: my, size: sz, d: Math.hypot(mx - cx, my - cy) });
+      const sp = f.pts.map(p => [...m.pt(p.x, p.y), p.v]);
+      const a = m.pt(f.box[0], f.box[1]), b = m.pt(f.box[2], f.box[3]);
+      const box = [Math.max(6, Math.min(a[0], b[0])), Math.max(6, a[1]), Math.min(W - 6, Math.max(a[0], b[0])), Math.min(H - 6, b[1])], x = (box[0] + box[2]) / 2, y = (box[1] + box[3]) / 2;
+      let best = null, bd = (box[2] - box[0]) * 0.8;
+      for (const k of tracks) { if (k.used) continue; const d = Math.hypot(k.x - x, k.y - y); if (d < bd) { bd = d; best = k; } }
+      const tr = best || { who: null, sure: false, sigAt: 0 };
+      tr.used = true; Object.assign(tr, { f, sp, box, x, y, seen: t });
+      next.push(tr);
     }
-    lastDet = now();
-    // lock on: the crosshair is on the tag, or close enough (a little aim help)
-    const ally = mk => mk.who.team && me && me.team && mk.who.team === me.team;
-    const cand = markers.filter(mk => !ally(mk) && (mk.d < Math.max(30, mk.size * 0.95) || inside([cx, cy], grow(mk.pts, mk.x, mk.y, 1.5))))
-      .sort((a, b) => a.d - b.d)[0];
-    if (cand) { if (!lock || lock.id !== cand.id) { if (now() - lockSound > 0.25) { TagFX.sfx.lock(); lockSound = now(); } } lock = cand; lockSeen = lastDet; }
-    else if (lock && lastDet - lockSeen > LOCK_HOLD) lock = null;
+    for (const k of next) k.used = false;
+    tracks = next;
+    if (!scanning) for (const k of tracks) if (t - k.sigAt > 0.5) {
+      k.sigAt = t; const sig = TagBody.signature(video, k.f);
+      if (sig) { k.sig = sig; const id = identify(sig); k.who = id ? id.who : null; k.sure = !!(id && id.sure); }
+    }
+    // the bonus target on the TV is still a printed-style code, read only while it's up
+    const tg = view && view.tag;
+    markers = [];
+    if (tg && tg.drone && det && facing === 'environment' && t - lastAr > 0.12) {
+      lastAr = t;
+      const side = Math.min(m.vw, m.vh) * CROP, sx = (m.vw - side) / 2, sy = (m.vh - side) / 2, k = side / N;
+      cropCtx.drawImage(video, sx, sy, side, side, 0, 0, N, N);
+      let fd; try { fd = det.detect(cropCtx.getImageData(0, 0, N, N)); } catch (e) { fd = []; }
+      for (const f of fd) {
+        if (f.id !== tg.drone_tag) continue;
+        const pts = f.corners.map(c => m.pt(sx + c.x * k, sy + c.y * k));
+        const mx = pts.reduce((a, p) => a + p[0], 0) / 4, my = pts.reduce((a, p) => a + p[1], 0) / 4;
+        const sz = (Math.hypot(pts[0][0] - pts[2][0], pts[0][1] - pts[2][1]) + Math.hypot(pts[1][0] - pts[3][0], pts[1][1] - pts[3][1])) / 2 / Math.SQRT2;
+        markers.push({ id: f.id, pts, x: mx, y: my, size: sz, d: Math.hypot(mx - cx, my - cy), drone: tg.drone });
+      }
+    }
+    // lock on: the bonus target if the crosshair is on it, else the body under the crosshair
+    let cand = markers.find(mk => mk.d < Math.max(30, mk.size * 0.95) || inside([cx, cy], grow(mk.pts, mk.x, mk.y, 1.5)));
+    if (cand) cand = { kind: 'drone', mk: cand, x: cand.x, y: cand.y, key: 'drone' };
+    else {
+      const hit = tracks.filter(k => !isAlly(k.who) && cx > k.box[0] && cx < k.box[2] && cy > k.box[1] && cy < k.box[3])
+        .sort((a, b) => Math.hypot(a.x - cx, a.y - cy) - Math.hypot(b.x - cx, b.y - cy))[0];
+      if (hit) cand = { kind: 'person', tr: hit, x: hit.x, y: hit.y, key: hit };
+    }
+    if (cand) {
+      if (!lock || lock.key !== cand.key) { if (t - lockSound > 0.25) { TagFX.sfx.lock(); lockSound = t; } }
+      lock = cand; lockSeen = t;
+    } else if (lock && t - lockSeen > LOCK_HOLD) lock = null;
   }
   function grow(pts, x, y, f) { return pts.map(p => [x + (p[0] - x) * f, y + (p[1] - y) * f]); }
   function inside(p, poly) {
@@ -136,26 +199,39 @@
   }
 
   // ------------------------------------------------------------------ firing
+  function practising() { const t = view && view.tag; return t && view.phase !== 'over' && (!t.stage || t.stage === 'lobby') && camState === 'on' && facing === 'environment' && !scanning; }
   function playing() { const t = view && view.tag; return t && t.stage === 'play' && me && !me.down && !me.out; }
   function onTrigger(e) {
     if (e.target.closest && e.target.closest('.panel, .tb, .reload')) return;
     TagFX.unlock();
-    if (camState !== 'on') return;
-    if (!playing()) return;
+    if (camState !== 'on' || facing !== 'environment') return;
+    const practice = practising();
+    if (!playing() && !practice) return;
     const t = now();
     if (t - lastFire < FIRE_GAP) return;
     if (reloadAt) { TagFX.sfx.empty(); return; }
-    if (ammo <= 0) { TagFX.sfx.empty(); startReload(); return; }
+    if (ammo <= 0) { TagFX.sfx.empty(); if (!practice) startReload(); return; }
     if (t - lastDet > 0.12) detect();
     const target = lock && t - lockSeen < LOCK_HOLD + 0.05 ? lock : null;
+    // who exactly: a fresh look at the body under the crosshair
+    let body = {};
+    if (target && target.kind === 'drone') body = { marker: view.tag.drone_tag };
+    else if (target) {
+      const sig = TagBody.signature(video, target.tr.f) || target.tr.sig, id = sig ? identify(sig) : null;
+      if (id) body = { pid: id.who.id }; else pop(others().length ? 'WHO\'S THAT? Ask them to scan their outfit' : 'Nobody else has joined yet', '#ffd54d', 0.8);
+    }
     ammo--; lastFire = t; recoil = 1; shake = Math.max(shake, 0.25);
     const col = me.color || '#00e5ff';
-    beams.push({ t, to: target ? [target.x, target.y] : [W / 2, H / 2], col, hit: !!target });
+    beams.push({ t, to: [W / 2, H / 2], col, hit: !!(body.pid || body.marker) });
     for (let i = 0; i < (target ? 16 : 6); i++) { const a = Math.random() * 6.3, v = 120 + Math.random() * 380;
-      sparks.push({ x: target ? target.x : W / 2, y: target ? target.y : H / 2, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t, life: 0.25 + Math.random() * 0.3, col }); }
+      sparks.push({ x: W / 2, y: H / 2, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t, life: 0.25 + Math.random() * 0.3, col }); }
     TagFX.sfx.laser(1); buzz(18);
-    const marker = target ? target.id : null;
-    api.post('tag/shot', { marker }).then(j => {
+    if (practice) {   // lobby: no server, just show what you'd have hit
+      if (body.pid) { const w = others().find(r => r.id === body.pid); hitMark = t; hitKo = false; TagFX.sfx.hit(); pop(`Would hit ${w ? w.name : '?'}`, '#fff', 0.9); }
+      if (ammo === 0) setTimeout(() => { ammo = MAX_AMMO; TagFX.sfx.reload(); }, 600);
+      return;
+    }
+    api.post('tag/shot', body).then(j => {
       if (!j) return;
       if (j.hit) {
         hitMark = now(); hitKo = !!j.ko; TagFX.sfx.hit(); buzz(j.ko ? [30, 40, 60] : 35);
@@ -164,6 +240,7 @@
         else pop('+10', '#fff', 0.8);
       } else if (j.why === 'teammate') pop('Teammate!', '#7CFC9A', 0.9);
       else if (j.why === 'protected') pop(`${j.name} just respawned`, '#9fdcff', 0.9);
+      else if (j.why === 'already down') pop(`${j.name} is down`, '#aaa', 0.8);
     });
     if (ammo === 0) setTimeout(startReload, 250);
   }
@@ -188,8 +265,9 @@
 
   // ------------------------------------------------------------------ panels (lobby, results, help)
   function renderPanel(force) {
+    if (!root || !view || !view.tag) return;
     const t = view.tag, stage = view.phase === 'over' ? 'over' : t.stage || 'lobby';
-    const key = [stage, camState, camMsg, me && me.team, t.you_tag, stage === 'over' ? view.players.map(p => p.score).join() : ''].join('|');
+    const key = [stage, camState, camMsg, facing, scanning, bodyMsg, TagBody.state, me && me.team, me && me.look ? 1 : 0, stage === 'over' ? view.players.map(p => p.score).join() : ''].join('|');
     if (!force && key === panelKey) return;
     panelKey = key;
     if (root.panel) { root.panel.remove(); root.panel = null; }
@@ -203,35 +281,37 @@
           : `<p>The host phone can't make a secure page yet. On the host phone, in Termux: <b>pkg install openssl-tool</b>, then restart the remote.</p>`);
     } else if (camState === 'error') {
       html = `<h1>CAMERA OFF</h1><p>${esc(camMsg)}</p><p>iPhone: Settings → Safari → Camera → Allow. Android: tap the icon left of the address → Permissions → Camera.</p><button class="btn" data-a="cam">Try again</button>`;
+    } else if (TagBody.state === 'failed') {
+      html = `<h1>DETECTOR MISSING</h1><p>${esc(bodyMsg)}</p><button class="btn" data-a="reload">Try again</button>`;
     } else if (stage === 'over') {
       const ranked = t.roster.slice().sort((a, b) => b.score - a.score), mine = ranked.findIndex(r => r.id === myId) + 1, r = me || {};
       html = `<h1>${mine === 1 ? '🏆 YOU WIN!' : 'GAME OVER'}</h1><p>You finished <b>#${mine}</b> of ${ranked.length}</p>
         <div class="row"><span>Score</span><b>${r.score || 0}</b></div><div class="row"><span>Tags</span><b>${r.kills || 0}</b></div>
         <div class="row"><span>Times tagged</span><b>${r.deaths || 0}</b></div><div class="row"><span>Accuracy</span><b>${r.acc == null ? '–' : r.acc + '%'}</b></div>
         <p style="margin-top:14px">${ranked.map((x, i) => `${i + 1}. <span style="color:${x.color}">●</span> ${esc(x.name)} – ${x.score}`).join('<br>')}</p><p>Waiting for the host to play again…</p>`;
-    } else if (stage === 'lobby' || camState !== 'on') {
+    } else if (scanning) {
+      html = null;   // the scan draws its own guide over the selfie camera
+    } else if ((stage === 'lobby' && !(camState === 'on' && facing === 'environment')) || camState !== 'on') {
       const teamTxt = t.style === 1 ? '<p>Teams are picked when the host starts. Don\'t shoot your own team!</p>' : t.style === 2 ? `<p>Survival: ${t.lives} lives each, last one standing wins.</p>` : `<p>Free-for-all for ${t.minutes} minutes. Most points wins.</p>`;
-      html = `<h1>NEON TAG</h1><p>Your tag is <b>number ${t.you_tag}</b>. Wear it flat on your chest so others can shoot it.</p>
-        <div class="mk" style="--c:${me ? me.color : '#00e5ff'}">${TagFX.markerSVG(t.you_tag)}</div>
-        <a class="btn ghost" href="/tags?tag=${t.you_tag}" target="_blank">Print my tag</a><button class="btn ghost" data-a="show">Show my tag full screen (for a spare phone)</button>
-        ${teamTxt}${camState === 'starting' ? '<p>Starting camera…</p>' : `<button class="btn" data-a="cam">${stage === 'lobby' ? 'Turn on camera and practise' : 'Turn on camera to play'}</button>`}
-        <p>Point the crosshair at someone's tag and tap anywhere to fire. ${MAX_AMMO} shots, then reload.</p>`;
+      const loading = TagBody.state !== 'ready' ? `<p>⏳ ${esc(bodyMsg || 'Loading the person detector…')}</p>` : '';
+      const scanned = me && me.look;
+      html = `<h1>NEON TAG</h1>
+        <p><b>1. Scan your outfit</b> so other phones know it's you. ${scanned ? 'Saved ✓ ' + swatches(me.look) : 'Hold the phone at arm\'s length with your top in view.'}</p>
+        ${camState === 'starting' ? '<p>Starting camera…</p>' : `<button class="btn ${scanned ? 'ghost' : ''}" data-a="scan" ${TagBody.state !== 'ready' ? 'disabled' : ''}>${scanned ? 'Scan again' : 'Scan my outfit'}</button>`}
+        <p><b>2. Aim at a person</b> and tap anywhere to fire. ${MAX_AMMO} shots, then reload.</p>
+        ${camState === 'starting' ? '' : `<button class="btn ${scanned ? '' : 'ghost'}" data-a="cam" ${TagBody.state !== 'ready' ? 'disabled' : ''}>${stage === 'lobby' ? 'Practise with the camera' : 'Turn on camera to play'}</button>`}
+        ${loading}${teamTxt}<p>Tip: everyone in different coloured tops works best.</p>`;
     }
     if (!html) return;
     const p = $('div', 'panel', html);
     p.addEventListener('pointerdown', e => e.stopPropagation());
-    p.querySelectorAll('[data-a]').forEach(b => b.onclick = () => { TagFX.unlock(); if (b.dataset.a === 'cam') startCam(); else if (b.dataset.a === 'show') showTag(); });
+    p.querySelectorAll('[data-a]').forEach(b => b.onclick = () => {
+      TagFX.unlock();
+      if (b.dataset.a === 'cam') startCam('environment');
+      else if (b.dataset.a === 'scan') startScan();
+      else if (b.dataset.a === 'reload') location.reload();
+    });
     root.append(p); root.panel = p;
-  }
-  function showTag() {
-    if (tagOverlay) return;
-    const t = view.tag;
-    tagOverlay = $('div'); tagOverlay.id = 'tagshow';
-    tagOverlay.innerHTML = `<div class="n"></div><div class="mk2">${TagFX.markerSVG(t.you_tag)}</div><div>Tag ${t.you_tag} · turn brightness up · tap to close</div>`;
-    tagOverlay.querySelector('.n').textContent = me ? me.name : '';
-    tagOverlay.style.borderTop = `16px solid ${me ? me.color : '#000'}`;
-    tagOverlay.onclick = () => { tagOverlay.remove(); tagOverlay = null; };
-    document.body.append(tagOverlay);
   }
 
   // ------------------------------------------------------------------ drawing
@@ -239,6 +319,7 @@
     raf = requestAnimationFrame(frame);
     const t = now();
     if (camState === 'on' && t - lastDet > DET_EVERY) detect();
+    stepScan(t);
     if (reloadAt && t >= reloadAt) { reloadAt = 0; ammo = MAX_AMMO; }
     const tg = view && view.tag;
     if (tg && tg.stage === 'countdown') {
@@ -249,8 +330,9 @@
     recoil *= 0.82; shake *= 0.9; dmg *= 0.94;
     video.classList.toggle('down', !!(me && (me.down || me.out)) && tg && tg.stage === 'play');
     const sx = (Math.random() - 0.5) * shake * 14, sy = (Math.random() - 0.5) * shake * 14 + recoil * 6;
-    video.style.transform = `translate(${sx}px,${sy}px) scale(${1 + recoil * 0.012})`;
+    video.style.transform = `translate(${sx}px,${sy}px) scale(${1 + recoil * 0.012})` + (facing === 'user' ? ' scaleX(-1)' : '');
     root.reloadBtn.style.display = playing() ? '' : 'none';
+    root.stopBtn.style.display = practising() ? '' : 'none';
   }
 
   function draw(t) {
@@ -259,17 +341,31 @@
     const tg = view.tag, cx = W / 2, cy = H / 2, play = tg.stage === 'play';
     const sx = (Math.random() - 0.5) * shake * 10, sy = (Math.random() - 0.5) * shake * 10;
     g.save(); g.translate(sx, sy);
-    // AR brackets on every tag in view
-    for (const mk of markers) {
-      if (t - lastDet > 0.3) break;
-      const isLock = lock && lock.id === mk.id, w = mk.who, col = w.drone ? '#ffe14d' : w.color || '#fff';
-      const ally = w.team && me && me.team && w.team === me.team;
-      brackets(mk.pts, mk.x, mk.y, isLock ? 1.25 + Math.sin(t * 20) * 0.04 : 1.45, ally ? '#7CFC9A' : isLock ? '#ff2d55' : col, isLock ? 3.5 : 2);
-      const label = w.drone ? `BONUS: ${w.drone.kind.toUpperCase()}` : (ally ? 'ALLY · ' : '') + w.name;
-      const ly = Math.min(...mk.pts.map(p => p[1])) - mk.size * 0.35 - 10;
-      text(label, mk.x, ly, 15, isLock ? '#fff' : col, 'center', 800, isLock ? '#ff2d55' : null);
-      if (!w.drone && w.hp != null) bar(mk.x - 34, ly + 8, 68, 6, w.hp / 100, w.down ? '#555' : w.hp > 50 ? '#3dff9a' : w.hp > 25 ? '#ffd54d' : '#ff3b6b', w.shield);
-      if (w.down) text('DOWN', mk.x, mk.y, 18, '#aaa', 'center', 900);
+    if (scanning) { drawScan(t); g.restore(); return; }
+    // every person in view: a thin neon skeleton, corner brackets, name and health
+    const fresh = t - lastDet < 0.4;
+    for (const k of fresh ? tracks : []) {
+      const w = k.who, ally = isAlly(w), isLock = lock && lock.kind === 'person' && lock.tr === k;
+      const col = ally ? '#7CFC9A' : isLock ? '#ff2d55' : w ? w.color || '#fff' : 'rgba(255,255,255,.75)';
+      g.strokeStyle = col; g.lineWidth = isLock ? 2.5 : 1.5; g.globalAlpha = isLock ? 0.9 : 0.55; g.lineCap = 'round'; g.shadowColor = col; g.shadowBlur = 8;
+      for (const [a, b] of TagBody.BONES) {
+        const p = k.sp[a], q = k.sp[b]; if (p[2] < 0.45 || q[2] < 0.45) continue;
+        g.beginPath(); g.moveTo(p[0], p[1]); g.lineTo(q[0], q[1]); g.stroke();
+      }
+      g.globalAlpha = 1; g.shadowBlur = 0;
+      const [x0, y0, x1, y1] = k.box, bx = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+      brackets(bx, k.x, k.y, isLock ? 1.02 + Math.sin(t * 20) * 0.015 : 1.06, col, isLock ? 3.5 : 2);
+      if (isLock && !ally) { g.fillStyle = 'rgba(255,45,85,.08)'; g.fillRect(x0, y0, x1 - x0, y1 - y0); }
+      const label = w ? (ally ? 'ALLY · ' : '') + w.name + (k.sure ? '' : '?') : '?';
+      const ly = Math.max(16, y0 - 26);
+      text(label, k.x, ly, 15, isLock ? '#fff' : col, 'center', 800, isLock ? '#ff2d55' : 'rgba(0,0,0,.35)');
+      if (w && w.hp != null) bar(k.x - 34, ly + 12, 68, 6, w.hp / 100, w.down ? '#555' : w.hp > 50 ? '#3dff9a' : w.hp > 25 ? '#ffd54d' : '#ff3b6b', w.shield);
+      if (w && (w.down || w.out)) text(w.out ? 'OUT' : 'DOWN', k.x, k.y, 20, '#bbb', 'center', 900);
+    }
+    for (const mk of fresh ? markers : []) {
+      const isLock = lock && lock.kind === 'drone';
+      brackets(mk.pts, mk.x, mk.y, isLock ? 1.25 + Math.sin(t * 20) * 0.04 : 1.45, isLock ? '#ff2d55' : '#ffe14d', isLock ? 3.5 : 2);
+      text(`BONUS: ${mk.drone.kind.toUpperCase()}`, mk.x, Math.min(...mk.pts.map(p => p[1])) - mk.size * 0.35 - 10, 15, '#ffe14d', 'center', 800, isLock ? '#ff2d55' : null);
     }
     // beams, sparks
     const tip = blasterTip();
@@ -300,6 +396,18 @@
     hud(t);
   }
 
+  function drawScan(t) {
+    const n = scanSigs.length, has = tracks.length > 0, r = Math.min(W, H) * 0.42;
+    g.strokeStyle = has ? '#3dff9a' : 'rgba(255,255,255,.6)'; g.lineWidth = 3; g.setLineDash([10, 8]); g.lineDashOffset = -t * 30;
+    roundRect(W / 2 - r * 0.8, H * 0.22, r * 1.6, H * 0.62, 30); g.stroke(); g.setLineDash([]);
+    for (const k of tracks) {
+      g.strokeStyle = '#3dff9a'; g.lineWidth = 2; g.shadowColor = '#3dff9a'; g.shadowBlur = 8;
+      const q = k.f.torso.map(p => vmap().pt(p.x, p.y)); g.beginPath(); q.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath(); g.stroke(); g.shadowBlur = 0;
+    }
+    text('SCANNING YOUR OUTFIT', W / 2, H * 0.12, 20, '#fff', 'center', 900);
+    text(has ? 'Hold still…' : 'Hold the phone at arm\'s length · show your top', W / 2, H * 0.12 + 28, 14, '#cfe6f2', 'center', 700);
+    bar(W / 2 - 80, H * 0.9, 160, 10, n / SCAN_N, '#3dff9a', 0);
+  }
   function brackets(pts, x, y, f, col, lw) {
     const q = grow(pts, x, y, f);
     g.strokeStyle = col; g.lineWidth = lw; g.lineCap = 'round'; g.shadowColor = col; g.shadowBlur = 10;
@@ -453,7 +561,7 @@
       if (me) me.score = (v.players.find(p => p.id === myId) || {}).score || me.score;
       build();
       if (!window.isSecureContext || !navigator.mediaDevices) camState = 'insecure';
-      else if (camState === 'off' && (v.tag.stage === 'countdown' || v.tag.stage === 'play')) startCam();
+      else if (v.tag.stage === 'countdown' || v.tag.stage === 'play') { if (scanning) scanning = false; if (camState === 'off' || facing !== 'environment') startCam('environment'); }
       if (v.phase === 'lobby') { ammo = MAX_AMMO; reloadAt = 0; }
       renderPanel(false);
     },

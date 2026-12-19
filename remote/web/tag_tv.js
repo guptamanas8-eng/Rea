@@ -62,21 +62,20 @@
     text('iPhone: Show Details → visit this website', 260, 616, 15, '#9fb8c8', 'center', 600);
     // how to play
     glowRect(490, 180, 720, 190, 22, '#ff2d95');
-    text('2  WEAR YOUR TAG', 520, 214, 22, '#fff', 'left', 900);
-    text('Print tags from the phone (My tag → Print), or show it on a spare phone.', 520, 250, 17, '#cfe6f2', 'left', 600);
-    text('Pin it flat on your chest. Then:', 520, 278, 17, '#cfe6f2', 'left', 600);
-    text('3  AIM AT TAGS AND TAP TO FIRE', 520, 318, 22, '#fff', 'left', 900);
+    text('2  SCAN YOUR OUTFIT', 520, 214, 22, '#fff', 'left', 900);
+    text('On your phone: Scan my outfit, with your top in view.', 520, 250, 17, '#cfe6f2', 'left', 600);
+    text('Different coloured tops help phones tell you apart.', 520, 278, 17, '#cfe6f2', 'left', 600);
+    text('3  AIM AT A PERSON AND TAP TO FIRE', 520, 318, 22, '#fff', 'left', 900);
     text('4 hits tag someone out · shoot the bonus targets on this TV', 520, 350, 17, '#cfe6f2', 'left', 600);
-    // roster with each player's tag
+    // roster: who has scanned their outfit
     glowRect(490, 390, 720, 260, 22, '#00e5ff');
     const ro = tg.roster;
     if (!ro.length) text('Waiting for players…', 850, 520, 24, '#9fb8c8', 'center', 700);
     ro.forEach((r, i) => {
       const col = i % 2, row = Math.floor(i / 2), x = 516 + col * 350, y = 410 + row * 46;
-      g.fillStyle = '#fff'; g.fillRect(x, y, 38, 38); TagFX.drawMarker(g, r.tag, x + 4, y + 4, 30);
-      g.fillStyle = r.color; g.fillRect(x + 48, y + 6, 6, 26);
-      text(r.name, x + 64, y + 19, 21, '#fff', 'left', 800);
-      text('#' + r.tag, x + 320, y + 19, 16, '#7fa8bd', 'right', 700);
+      g.fillStyle = r.color; g.fillRect(x, y + 6, 6, 26);
+      text(r.name, x + 18, y + 19, 21, '#fff', 'left', 800);
+      text(r.look ? 'outfit ✓' : 'scan outfit…', x + 320, y + 19, 16, r.look ? '#3dff9a' : '#7fa8bd', 'right', 700);
     });
     text('The host starts the match from the remote', W / 2, 690, 16, '#6f8da0', 'center', 600);
   }

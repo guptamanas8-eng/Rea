@@ -27,6 +27,17 @@ from games import Games
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.environ.get("TVCTL_STATE", os.path.join(os.path.dirname(HERE), "state"))
 TLS_DIR = os.path.join(STATE, "tls")
+# Neon Tag finds people in the camera with MediaPipe's pose model (Apache-2.0), which runs on each phone.
+# It's about 25 MB, so it's fetched once on first start rather than kept in the repo.
+MP_DIR = os.path.join(STATE, "mediapipe")
+MP_VERSION = "0.10.14"
+MP_PKG = f"https://registry.npmjs.org/@mediapipe/tasks-vision/-/tasks-vision-{MP_VERSION}.tgz"
+MP_MODEL = ("https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
+            "pose_landmarker_lite/float16/1/pose_landmarker_lite.task")
+MP_FILES = {"vision_bundle.mjs": "text/javascript", "vision_wasm_internal.js": "text/javascript",
+            "vision_wasm_internal.wasm": "application/wasm", "vision_wasm_nosimd_internal.js": "text/javascript",
+            "vision_wasm_nosimd_internal.wasm": "application/wasm", "pose_landmarker_lite.task": "application/octet-stream"}
+MP_STATE = {"state": "missing", "error": None}
 PORT = int(os.environ.get("TVREMOTE_PORT", "8765"))
 LOG = os.path.join(STATE, "commands.log")  # same log ./tv.sh monitor follows
 SKETCH_FILE = os.path.join(STATE, "sketch.json")
@@ -318,7 +329,7 @@ GAMES = Games()
 # what phones other than this one may POST: joining and playing, never TV control
 PLAYER_POSTS = {"/api/game/join", "/api/game/leave", "/api/game/guess", "/api/game/answer",
                 "/api/game/draw", "/api/game/draw/edit", "/api/game/race/input", "/api/game/race/action", "/api/game/boat/toot",
-                "/api/game/tug/tap", "/api/game/tug/team", "/api/game/tug/rename", "/api/game/tag/shot"}
+                "/api/game/tug/tap", "/api/game/tug/team", "/api/game/tug/rename", "/api/game/tag/shot", "/api/game/tag/look"}
 # what only the TV (or this phone) may POST: the race engine runs on the TV and reports back
 TV_POSTS = {"/api/game/race/hud", "/api/game/race/result", "/api/game/boat/hud", "/api/game/boat/result"}
 
@@ -361,6 +372,42 @@ def ensure_cert(ip):
     with open(made_for, "w") as f:
         f.write(ip)
     return cert, key
+
+
+def mp_ready():
+    return all(os.path.exists(os.path.join(MP_DIR, f)) for f in MP_FILES)
+
+
+def fetch_mediapipe():
+    """Download the person detector once, in the background. Phones load it from this server."""
+    import io
+    import tarfile
+    import urllib.request
+    if mp_ready():
+        MP_STATE.update(state="ready", error=None)
+        return
+    MP_STATE.update(state="downloading", error=None)
+    try:
+        os.makedirs(MP_DIR, exist_ok=True)
+        with urllib.request.urlopen(MP_PKG, timeout=120) as r:
+            tgz = r.read()
+        with tarfile.open(fileobj=io.BytesIO(tgz), mode="r:gz") as tar:
+            for m in tar.getmembers():
+                name = os.path.basename(m.name)
+                if m.isfile() and name in MP_FILES:
+                    data = tar.extractfile(m).read()
+                    with open(os.path.join(MP_DIR, name + ".part"), "wb") as f:
+                        f.write(data)
+                    os.replace(os.path.join(MP_DIR, name + ".part"), os.path.join(MP_DIR, name))
+        with urllib.request.urlopen(MP_MODEL, timeout=120) as r:
+            data = r.read()
+        with open(os.path.join(MP_DIR, "pose_landmarker_lite.task.part"), "wb") as f:
+            f.write(data)
+        os.replace(os.path.join(MP_DIR, "pose_landmarker_lite.task.part"), os.path.join(MP_DIR, "pose_landmarker_lite.task"))
+        MP_STATE.update(state="ready" if mp_ready() else "failed", error=None if mp_ready() else "files missing")
+    except Exception as e:  # no internet, disk full...: Neon Tag says so, everything else still works
+        MP_STATE.update(state="failed", error=str(e))
+        sys.stderr.write(f"Couldn't download the Neon Tag person detector: {e}\n")
 
 
 def start_tls(ip):
@@ -423,6 +470,20 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def send_file(self, fn, ctype):
+        """A big file the phones can cache (the person detector)."""
+        try:
+            size = os.path.getsize(fn)
+        except OSError:
+            return self.send(404, {"error": "not downloaded yet"})
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(size))
+        self.send_header("Cache-Control", "public, max-age=2592000")
+        self.end_headers()
+        with open(fn, "rb") as f:
+            shutil.copyfileobj(f, self.wfile, 1 << 16)
+
     def page(self, name):
         with open(os.path.join(HERE, "web", name), "rb") as f:
             self.send(200, f.read(), "text/html")
@@ -434,12 +495,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.page("game_tv.html" if query.get("view") == ["game"] else "board.html")
         if path == "/play":
             return self.page("play.html")
-        if path == "/tags":
-            return self.page("tags.html")
-        if path == "/api/game/tags":
-            return self.send(200, {"cards": GAMES.tag_cards()})
+        if path.startswith("/mp/") and path[4:] in MP_FILES:
+            return self.send_file(os.path.join(MP_DIR, path[4:]), MP_FILES[path[4:]])
+        if path == "/api/game/mp":
+            if MP_STATE["state"] in ("missing", "failed") and not mp_ready():
+                threading.Thread(target=fetch_mediapipe, daemon=True).start()
+                MP_STATE["state"] = "downloading"
+            elif mp_ready():
+                MP_STATE["state"] = "ready"
+            return self.send(200, MP_STATE)
         if path in ("/race.js", "/boat.js", "/boat3d.js", "/toot.js", "/tug.js", "/vendor/three.module.min.js",
-                    "/tag_play.js", "/tag_tv.js", "/tag_fx.js", "/vendor/cv.js", "/vendor/aruco.js"):
+                    "/tag_play.js", "/tag_body.js", "/tag_tv.js", "/tag_fx.js", "/vendor/cv.js", "/vendor/aruco.js"):
             with open(os.path.join(HERE, "web", path[1:]), "rb") as f:
                 return self.send(200, f.read(), "text/javascript")
         if path == "/api/game/events":
@@ -597,7 +663,9 @@ class Handler(BaseHTTPRequestHandler):
             return GAMES.tug_rename(b.get("team"), b.get("name", ""), t or None)
         if action == "tag/shot":
             m = b.get("marker")
-            return GAMES.tag_shot(t, None if m is None else int(m))
+            return GAMES.tag_shot(t, None if m is None else int(m), b.get("pid"))
+        if action == "tag/look":
+            return GAMES.tag_look(t, b.get("look"))
         if action == "boat/toot":
             return GAMES.boat_toot(t, b.get("seat", -1), b.get("power", 0.5))
         if action == "boat/hud":
@@ -691,6 +759,7 @@ def main():
     print(f"  games: players join at http://{ip}:{PORT}/play")
     print(f"  Neon Tag (camera): https://{ip}:{TLS_PORT}/play" if tls else
           "  Neon Tag needs openssl for its secure page. In Termux: pkg install openssl-tool")
+    threading.Thread(target=fetch_mediapipe, daemon=True).start()
     print("  Ctrl-C to stop")
     try:
         srv.serve_forever()

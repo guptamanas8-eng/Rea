@@ -765,8 +765,19 @@ class Games:
         else:
             self._finish()
 
-    def tag_shot(self, token, marker):
-        """A trigger pull from one phone. `marker` is the tag under its crosshair (None for a miss)."""
+    def tag_look(self, token, look):
+        """A player's outfit colours, from their selfie scan: how other phones tell who they're aiming at."""
+        with self.cond:
+            p = self._player(token)
+            if not isinstance(look, list) or not 8 <= len(look) <= 64:
+                raise ValueError("bad outfit scan")
+            p["look"] = [round(max(0.0, min(1.0, float(x))), 3) for x in look]
+            self._publish()
+            return {"ok": True}
+
+    def tag_shot(self, token, marker, pid=None):
+        """A trigger pull from one phone: `pid` is the player its camera recognised under the crosshair,
+        `marker` the bonus target on the TV, both None for a miss."""
         with self.cond:
             p = self._player(token)
             g = getattr(self, "tagg", None)
@@ -780,10 +791,9 @@ class Games:
             me["last_shot"] = now
             me["shots"] += 1
             me["spawn_until"] = 0          # shooting ends your spawn protection
-            if marker is None:
+            if marker is None and not pid:
                 return {"ok": True, "hit": False}
-            marker = int(marker)
-            if marker == TAG_DRONE:
+            if marker is not None and int(marker) == TAG_DRONE:
                 d = g["drone"]
                 if not d:
                     return {"ok": True, "hit": False}
@@ -800,7 +810,10 @@ class Games:
                 self._publish({"type": "tag_fx", "kind": "drone_hit", "by": p["id"], "bonus": d["kind"]})
                 self._publish()
                 return {"ok": True, "hit": True, "drone": d["kind"]}
-            victim_t = next((t for t, q in self.players.items() if q.get("tag") == marker and t in g["st"]), None)
+            if pid:
+                victim_t = next((t for t, q in self.players.items() if q["id"] == pid and t in g["st"]), None)
+            else:
+                victim_t = None
             if not victim_t or victim_t == token:
                 return {"ok": True, "hit": False}
             v, vs = self.players[victim_t], g["st"][victim_t]
@@ -834,11 +847,6 @@ class Games:
             self._publish()
             return {"ok": True, "hit": True, "ko": ko, "name": v["name"], "hp": vs["hp"], "out": vs["out"]}
 
-    def tag_cards(self):
-        with self.cond:
-            return [{"tag": p["tag"], "name": p["name"], "color": p["color"]}
-                    for p in sorted(self.players.values(), key=lambda q: q["tag"])]
-
     def _tag_view(self, me_token):
         g = getattr(self, "tagg", None)
         out = {"style": self.settings["tag_style"], "minutes": self.settings["tag_minutes"], "lives": self.settings["tag_lives"],
@@ -846,7 +854,8 @@ class Games:
         now = time.time()
         roster = []
         for t, p in sorted(self.players.items(), key=lambda kv: kv[1]["joined"]):
-            r = {"id": p["id"], "name": p["name"], "color": p["color"], "tag": p.get("tag"), "team": p.get("team"), "score": p["score"]}
+            r = {"id": p["id"], "name": p["name"], "color": p["color"], "tag": p.get("tag"), "team": p.get("team"), "score": p["score"],
+                 "look": p.get("look")}
             st = g["st"].get(t) if g and self.phase in ("tag", "over") else None
             if st:
                 r.update(hp=st["hp"], shield=st["shield"], kills=st["kills"], deaths=st["deaths"], lives=st["lives"], out=st["out"],

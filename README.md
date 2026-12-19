@@ -160,22 +160,26 @@ Party games, with everyone's phone as the controller. Players need nothing insta
   and the match goes to the first team to win 1, 2 or 3 rounds. Every tap by a teammate buzzes your phone and pulses
   your button, so you feel your team pulling together. "Even out smaller teams" (on by default) makes a lone player's
   taps count as much as a bigger team's; taps are capped at a human rate, so auto-clickers don't win.
-- **Neon Tag** (1–10 players): an original camera laser-tag game. Each player wears a printed tag (a square
-  black-and-white code). Phones become blasters: the camera view fills the screen with a crosshair, and you aim at
-  someone's tag and tap to fire. Every hit takes 25 health; at zero you're tagged out for 6 seconds, then come back
-  with 2 seconds of protection. 10 shots, then RELOAD. The TV shows the scoreboard, hit feed and countdown, and now
-  and then a **bonus target** appears on the TV itself: shoot it first for extra points, a shield or double damage.
-  Modes: **free-for-all**, **teams** (red vs blue, no friendly fire) and **survival** (limited lives). Pick the mode,
+- **Neon Tag** (1–10 players): an original camera laser-tag game. Phones become blasters: the camera view fills the
+  screen with a crosshair, the phone finds the people in view and outlines them, and you aim at a person and tap to
+  fire. Every hit takes 25 health; at zero you're tagged out for 6 seconds, then come back with 2 seconds of
+  protection. 10 shots, then RELOAD. The TV shows the scoreboard, hit feed and countdown, and now and then a **bonus
+  target** appears on the TV itself: shoot it first for extra points, a shield or double damage. Modes:
+  **free-for-all**, **teams** (red vs blue, no friendly fire) and **survival** (limited lives). Pick the mode,
   minutes and lives in the Games tab. Points: 10 per hit, 50 per tag-out.
-  - **Print the tags:** the Games tab links to `/tags` (two per A4 page, one per player, numbered). Pin it to your
-    chest or back. No printer? A player can tap **Show full screen** in the lobby and wear the phone's screen, or
-    show it on a tablet.
+  - **Scan your outfit:** in the lobby each player taps **Scan my outfit** and holds the phone at arm's length with
+    their top in view. That's how the other phones tell who they're aiming at, so different coloured tops work
+    best. With only two players, a hit always counts for the other one. **Practise with the camera** shows names
+    over people before the match.
+  - **Person detector:** MediaPipe's pose model (Apache-2.0) runs on each phone. The host phone downloads it once
+    (about 25 MB, from npm and Google's model storage) into `state/mediapipe/` the first time the remote starts, and
+    serves it to the other phones.
   - **Secure link:** phone browsers only allow the camera on a secure (https) page, so while Neon Tag is open the
     QR code points to `https://<phone-ip>:8766/play`. It uses a certificate the remote makes itself, so each phone
     sees a warning once: on Android tap **Advanced → Proceed**, on iPhone tap **Show Details → visit this website**.
     `tv.sh remote` installs `openssl` in Termux for this the first time.
-  - Works on Android Chrome and iPhone Safari. Play in good light, with tags at least about the size of an A5 page,
-    from up to about 5–6 metres. Marker detection uses js-aruco2 (MIT, bundled in `remote/web/vendor/`).
+  - Works on Android Chrome and iPhone Safari. Play in good light, with whole bodies in view, up to about 8 metres.
+    The TV's bonus target is read with js-aruco2 (MIT, bundled in `remote/web/vendor/`).
 - **Your own content:** add family words, or questions as `Question | right answer | wrong | wrong | wrong`, one
   per line. They're used first, topped up from the built-in lists in `remote/games_data.py`.
 - Other phones can only join and play. They can't press TV keys, open apps or control the game.
