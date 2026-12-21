@@ -758,9 +758,18 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
 
+class QuietServer(ThreadingHTTPServer):
+    """A browser that closes a page or reloads mid-reply drops its connection; that's normal, so don't print a
+    traceback for it. Anything else is still reported."""
+    def handle_error(self, request, client_address):
+        if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError)):
+            return
+        super().handle_error(request, client_address)
+
+
 def main():
     os.makedirs(STATE, exist_ok=True)
-    srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    srv = QuietServer(("0.0.0.0", PORT), Handler)
     srv.daemon_threads = True
     try:
         ip = local_ip()
@@ -772,7 +781,8 @@ def main():
         sys.stderr.write(f"Secure page not available: {e}\n")
         tls = False
     print(f"TV remote for {SERIAL}" + ("" if adb("get-state")[0] == 0 else
-          "  (TV not reachable right now; the remote reconnects when it's back)"))
+          "  (TV not reachable right now; the remote reconnects when it's back.\n"
+          "   If it stays unreachable, check the TV's IP in its network settings and run: bash tv.sh connect <tv-ip>)"))
     print(f"  remote and sketch pad: http://127.0.0.1:{PORT}  (open in this phone's browser)")
     print(f"  board for the TV:      http://{ip}:{PORT}/board")
     print(f"  games: players join at http://{ip}:{PORT}/play")
