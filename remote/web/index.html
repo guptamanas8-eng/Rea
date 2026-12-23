@@ -11,7 +11,7 @@
   html, body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.35 system-ui, sans-serif; }
   body { padding:12px 16px 24px; max-width:520px; margin:0 auto; user-select:none; }
   nav { display:flex; gap:8px; margin-bottom:14px; }
-  nav button { flex:1; padding:10px; border-radius:10px; border:0; background:var(--panel); color:var(--dim); font-size:16px; }
+  nav button { flex:1 1 auto; padding:10px 6px; border-radius:10px; border:0; background:var(--panel); color:var(--dim); font-size:15px; }
   nav button.on { background:var(--accent); color:#fff; }
   section { display:none; } section.on { display:block; }
   .row { display:flex; gap:10px; margin:10px 0; }
@@ -58,6 +58,12 @@
   .swatches { display:flex; gap:8px; flex-wrap:wrap; margin:10px 0; }
   .swatches button { width:34px; height:34px; border-radius:50%; border:3px solid transparent; }
   .swatches button.on { border-color:var(--fg); }
+  #deskPad { position:relative; height:min(46vh, 380px); border-radius:16px; background:var(--panel); border:1px solid #333a45; touch-action:none; display:flex; align-items:center; justify-content:center; color:var(--dim); font-size:13px; text-align:center; line-height:1.7; }
+  #deskPad.on { border-color:var(--accent); } #deskPad span { pointer-events:none; }
+  #deskKeys button { padding:12px 2px; font-size:14px; }
+  #deskType { min-height:52px; height:52px; font-size:16px; margin-top:10px; } #deskType.want { border-color:var(--accent); }
+  .deskcard { background:#26344f; border-radius:12px; padding:12px; margin:0 0 10px; font-size:14px; } .deskcard button, .deskcard a.k { display:block; width:100%; margin-top:8px; }
+  a.k { border-radius:12px; background:var(--key); color:var(--fg); padding:14px 6px; text-align:center; text-decoration:none; font-size:15px; }
   .sizes button.on { background:var(--accent); }
 </style>
 </head>
@@ -68,6 +74,7 @@
   <button data-tab="screen">Screen</button>
   <button data-tab="sketch">Sketch</button>
   <button data-tab="games">Games</button>
+  <button data-tab="desk">Desktop</button>
 </nav>
 
 <section id="remote" class="on">
@@ -231,6 +238,29 @@
       <button class="k" id="gEnd">End</button>
     </div>
   </div>
+</section>
+
+<section id="desk">
+  <div id="deskAdd">
+    <p class="hint" style="font-size:15px">Put a desktop web page such as Lamplight on the TV and use it with a cursor from here.
+      Pick its <b>.html</b> file from this phone. It stays on this phone and only your TV can open it.</p>
+    <button class="k" id="deskPick" style="width:100%;background:var(--accent)">Choose the .html file</button>
+  </div>
+  <div id="deskUse" style="display:none">
+    <div class="now">On the TV: <b id="deskName"></b><button class="k" id="deskOpen">Open on TV</button></div>
+    <div id="deskCards"></div>
+    <div id="deskPad"><span>Slide to move the cursor · tap to click<br>two fingers to scroll · two-finger tap to right-click<br>tap, then touch again and slide to drag</span></div>
+    <textarea id="deskType" placeholder="Tap here to type on the TV" autocapitalize="sentences" autocomplete="off" spellcheck="false" enterkeyhint="enter"></textarea>
+    <div class="row" id="deskKeys">
+      <button class="k" data-dk="Escape">Esc</button><button class="k" data-dk="ArrowLeft">◀</button><button class="k" data-dk="ArrowUp">▲</button>
+      <button class="k" data-dk="ArrowDown">▼</button><button class="k" data-dk="ArrowRight">▶</button><button class="k" data-dk="Backspace">⌫</button><button class="k" data-dk="Enter">⏎</button>
+    </div>
+    <div class="setting">Cursor speed <select id="deskSpeed"><option value="1">Slow</option><option value="1.7" selected>Normal</option><option value="2.6">Fast</option></select></div>
+    <div class="setting">Picture <select id="deskSharp"><option value="1">Sharp</option><option value="0">Smoother (for a slow TV)</option></select></div>
+    <div class="row"><button class="k" id="deskReload">Reload page</button><button class="k" id="deskSwap">Replace the .html file</button></div>
+    <p class="hint" id="deskSaved"></p>
+  </div>
+  <input id="deskFile" type="file" accept=".html,.htm,text/html" hidden>
 </section>
 
 <div id="status"></div>
@@ -477,6 +507,136 @@ async function checkTv() {
   catch (e) { $('#offline').classList.add('show'); $('#offline').textContent = 'Lost contact with the server: is bash tv.sh remote still running in Termux?'; }
 }
 checkTv(); setInterval(checkTv, 10000);
+
+// ---- desktop page: this phone is its trackpad and keyboard
+const deskQ = []; let deskBusy = false, deskOn = false;
+async function deskFlush() {
+  if (deskBusy || !deskQ.length) return;
+  deskBusy = true;
+  const e = deskQ.splice(0);
+  try {
+    const j = await (await fetch('/api/desk/input', { method: 'POST', body: JSON.stringify({ e }) })).json();
+    if (!j.tv) status('It isn’t open on the TV. Tap Open on TV.', true);
+  } catch (x) { status('Lost contact with the server in Termux', true); }
+  deskBusy = false; deskFlush();       // whatever piled up meanwhile goes in one go
+}
+function deskSend(ev) {
+  const last = deskQ[deskQ.length - 1];
+  if (last && last.t === ev.t && (ev.t === 'm' || ev.t === 'scroll')) { last.x += ev.x; last.y += ev.y; } else deskQ.push(ev);
+  deskFlush();
+}
+const deskPad = $("#deskPad"), fingers = new Map();
+let g = null, tapEnd = 0;
+deskPad.addEventListener('pointerdown', e => {
+  e.preventDefault(); deskPad.setPointerCapture(e.pointerId); deskPad.classList.add('on');
+  fingers.set(e.pointerId, [e.clientX, e.clientY]);
+  if (fingers.size === 1) {
+    g = { t: e.timeStamp, dist: 0, max: 1, drag: false, again: e.timeStamp - tapEnd < 280 };
+  } else if (g) g.max = Math.max(g.max, fingers.size);
+});
+deskPad.addEventListener('pointermove', e => {
+  const f = fingers.get(e.pointerId); if (!f || !g) return;
+  const dx = e.clientX - f[0], dy = e.clientY - f[1]; f[0] = e.clientX; f[1] = e.clientY;
+  g.dist += Math.hypot(dx, dy);
+  if (g.dist < 6) return;              // a tap is never perfectly still
+  if (g.max > 1) { deskSend({ t: 'scroll', x: -dx * 2.2 / fingers.size, y: -dy * 2.2 / fingers.size }); return; }
+  if (g.again && !g.drag) { g.drag = true; deskSend({ t: 'down' }); if (navigator.vibrate) navigator.vibrate(15); }
+  const dt = Math.max(4, e.timeStamp - (g.last || e.timeStamp - 16)), v = Math.hypot(dx, dy) / dt; g.last = e.timeStamp;
+  const k = +$('#deskSpeed').value * (.7 + Math.min(1.8, v * 1.1));   // slow slides are precise, quick ones cross the screen
+  deskSend({ t: 'm', x: dx * k, y: dy * k });
+});
+function padUp(e) {
+  if (!fingers.delete(e.pointerId) || fingers.size) return;
+  deskPad.classList.remove('on');
+  const tap = e.type === 'pointerup' && g.dist < 10 && e.timeStamp - g.t < 350;
+  if (g.drag) deskSend({ t: 'up' });
+  else if (tap) {
+    if (navigator.vibrate) navigator.vibrate(8);
+    deskSend({ t: g.max > 1 ? 'right' : 'click' }); if (g.max === 1) tapEnd = e.timeStamp;
+  }
+  g = null;
+}
+deskPad.addEventListener('pointerup', padUp); deskPad.addEventListener('pointercancel', padUp);
+
+// typing: compare the box with what was sent, so autocorrect and swipe typing also come out right.
+// The invisible first character lets the phone's backspace work when the box looks empty.
+const dt = $('#deskType'), EMPTY = '\u200b'; let sentText = '';
+function clearType() { dt.value = EMPTY; sentText = ''; dt.setSelectionRange(1, 1); }
+dt.addEventListener('focus', () => { if (!dt.value.startsWith(EMPTY)) clearType(); });
+dt.addEventListener('blur', () => { dt.value = ''; sentText = ''; });
+dt.addEventListener('input', () => {
+  if (!dt.value.includes(EMPTY) && !dt.value) { deskSend({ t: 'key', k: 'Backspace' }); clearType(); return; }
+  const now = [...dt.value.replaceAll(EMPTY, '')], old = [...sentText]; let n = 0;
+  while (n < now.length && n < old.length && now[n] === old[n]) n++;
+  if (old.length > n) deskSend({ t: 'key', k: 'Backspace', n: old.length - n });
+  if (now.length > n) deskSend({ t: 'text', s: now.slice(n).join('') });
+  sentText = now.join('');
+  if (sentText.endsWith('\n')) clearType();
+});
+document.querySelectorAll('[data-dk]').forEach(b => {
+  b.addEventListener('pointerdown', e => e.preventDefault());      // keep the keyboard open
+  b.onclick = () => { deskSend({ t: 'key', k: b.dataset.dk }); if (document.activeElement === dt) clearType(); };
+});
+
+function deskCard(id, text, el) {
+  const old = document.getElementById(id); if (old) old.remove();
+  const c = document.createElement('div'); c.className = 'deskcard'; c.id = id; c.textContent = text; c.append(el); $('#deskCards').append(c); return c;
+}
+function deskButton(label, fn) { const b = document.createElement('button'); b.className = 'k'; b.textContent = label; b.onclick = fn; return b; }
+async function sendFiles(files, card) {
+  const out = [];
+  for (const f of files) {
+    status(`Sending ${f.name}…`);
+    const j = await (await fetch('/api/desk/file', { method: 'POST', body: f })).json();
+    if (!j.ok) return status(j.error, true);
+    out.push({ id: j.id, name: f.name, type: f.type });
+  }
+  deskSend({ t: 'files', files: out }); card.remove(); status('Sent to the TV');
+}
+function deskEvent(ev) {
+  if (ev.t === 'focus') { dt.classList.toggle('want', ev.text); if (document.activeElement === dt) clearType(); }
+  if (ev.t === 'ready') { $('#deskSharp').value = ev.sharp ? '1' : '0'; status('Ready on the TV'); }
+  if (ev.t === 'error') status(ev.msg, true);
+  if (ev.t === 'saved') status('Saved on this phone again');
+  if (ev.t === 'pick') {
+    const i = document.createElement('input'); i.type = 'file'; i.multiple = ev.multiple; i.accept = ev.accept || '';
+    const c = deskCard('dcPick', 'The TV is asking for files.', deskButton('Choose files on this phone', () => i.click()));
+    i.onchange = () => i.files.length && sendFiles([...i.files], c).catch(() => status('Sending failed. Try again.', true));
+  }
+  if (ev.t === 'copy') {
+    const c = deskCard('dcCopy', 'Text copied on the TV.', deskButton('Copy it on this phone', () =>
+      navigator.clipboard.writeText(ev.text).then(() => { c.remove(); status('Copied'); }, () => status('This browser blocked copying', true))));
+  }
+  if (ev.t === 'download') {
+    const a = document.createElement('a'); a.className = 'k'; a.textContent = 'Save ' + ev.name; a.href = '/desk/download/' + encodeURIComponent(ev.name); a.download = ev.name;
+    const c = deskCard('dcDown', 'A file from the TV is ready.', a); a.onclick = () => setTimeout(() => c.remove(), 500);
+  }
+}
+async function deskRefresh() {
+  const j = await api('/api/desk/info'); if (!('name' in j)) return;
+  $('#deskAdd').style.display = j.name ? 'none' : ''; $('#deskUse').style.display = j.name ? '' : 'none';
+  $('#deskName').textContent = j.name || '';
+  $('#deskSaved').textContent = j.saved ? 'A copy of what you save there is kept on this phone (last: ' + new Date(j.saved * 1000).toLocaleString() + ').' : '';
+}
+document.querySelector('nav button[data-tab=desk]').addEventListener('click', () => {
+  deskRefresh();
+  if (!deskOn) { deskOn = true; new EventSource('/api/desk/events?who=phone').onmessage = m => deskEvent(JSON.parse(m.data)); }
+});
+$('#deskPick').onclick = $('#deskSwap').onclick = () => $('#deskFile').click();
+$('#deskFile').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  status('Adding ' + f.name + '…');
+  try {
+    const j = await (await fetch('/api/desk/app', { method: 'POST', body: f })).json();
+    if (!j.ok) return status(j.error, true);
+    status('Added ' + j.name); deskRefresh();
+  } catch (x) { status('Adding it failed. Try again.', true); }
+};
+$('#deskOpen').onclick = () => { status('Opening on the TV…'); api('/api/desk/open', {}).then(j => j.ok && status('Opened on the TV')); };
+$('#deskReload').onclick = () => deskSend({ t: 'reload' });
+$('#deskSharp').onchange = e => deskSend({ t: 'sharp', on: e.target.value === '1' });
+$('#deskSpeed').value = localStorage.getItem('deskSpeed') || '1.7';
+$('#deskSpeed').onchange = e => localStorage.setItem('deskSpeed', e.target.value);
 </script>
 </body>
 </html>

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Desktop</title>
+<style>
+  html, body { margin:0; height:100%; background:#0c0907; overflow:hidden; font:2.6vh/1.4 system-ui, sans-serif; color:#f3e6cf; cursor:none; }
+  iframe { position:fixed; inset:0; width:100%; height:100%; border:0; }
+  #cur { position:fixed; left:0; top:0; z-index:30; width:5vh; height:5vh; pointer-events:none; will-change:transform; filter:drop-shadow(0 .3vh .5vh rgba(0,0,0,.6)); transition:opacity .25s; }
+  #cur svg { position:absolute; left:0; top:0; width:100%; height:100%; display:none; }
+  #cur[data-k=arrow] .arrow, #cur[data-k=hand] .hand, #cur[data-k=text] .text { display:block; }
+  #cur .hand { left:-33%; top:-6%; } #cur .text { left:-50%; top:-50%; }
+  #cur.down svg { scale:.86; }
+  #msg { position:fixed; left:50%; top:5vh; translate:-50% 0; z-index:25; max-width:70vw; padding:1.6vh 3vh; border-radius:1.6vh; background:rgba(20,22,26,.94); text-align:center; pointer-events:none; }
+  #msg:empty { display:none; }
+  #menu { position:fixed; z-index:20; max-height:60vh; overflow:auto; padding:.8vh; border-radius:1.2vh; background:#241712; border:1px solid #6b4a2c; box-shadow:0 2vh 5vh rgba(0,0,0,.6); }
+  #menu div { padding:1.2vh 2.4vh; border-radius:.8vh; white-space:nowrap; } #menu div.tvhover { background:#d9ab5a; color:#24150c; }
+  #menu div[aria-disabled] { opacity:.45; }
+</style>
+</head>
+<body>
+<div id="msg">Opening…</div>
+<div id="cur" data-k="arrow">
+  <svg class="arrow" viewBox="0 0 24 24"><path d="M1 1v18.5l4.8-4.4 3.1 7.2 3.4-1.5-3.1-7H16z" fill="#fff" stroke="#111" stroke-width="1.4" stroke-linejoin="round"/></svg>
+  <svg class="hand" viewBox="0 0 24 24"><path d="M8 12.5V3.4a1.7 1.7 0 0 1 3.4 0V10l.3-.1a1.6 1.6 0 0 1 2.9.7 1.6 1.6 0 0 1 2.8.8 1.5 1.5 0 0 1 2.6 1.1v4.2c0 3.700-2.300 6.300-5.800 6.300h-1.200c-2.200 0-3.700-.9-4.900-2.700l-3.700-5.400c-1.100-1.700.9-3.200 2.300-1.900z" fill="#fff" stroke="#111" stroke-width="1.3" stroke-linejoin="round"/></svg>
+  <svg class="text" viewBox="0 0 24 24"><path d="M8 3c2.500 0 4 .8 4 2.500v13c0 1.700-1.500 2.500-4 2.500M16 3c-2.500 0-4 .8-4 2.500v13c0 1.700 1.500 2.500 4 2.500" fill="none" stroke="#111" stroke-width="4"/><path d="M8 3c2.500 0 4 .8 4 2.500v13c0 1.700-1.500 2.500-4 2.500M16 3c-2.500 0-4 .8-4 2.500v13c0 1.700 1.500 2.500 4 2.500" fill="none" stroke="#fff" stroke-width="1.800"/></svg>
+</div>
+<script src="/desk/tv.js"></script>
+</body>
+</html>

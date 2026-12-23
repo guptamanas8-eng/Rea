@@ -18,10 +18,12 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import qr
+from desk import Desk
 from games import Games
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -41,6 +43,7 @@ MP_STATE = {"state": "missing", "error": None}
 PORT = int(os.environ.get("TVREMOTE_PORT", "8765"))
 LOG = os.path.join(STATE, "commands.log")  # same log ./tv.sh monitor follows
 SKETCH_FILE = os.path.join(STATE, "sketch.json")
+DESK = Desk(os.path.join(STATE, "desk"))
 YT = "com.google.android.youtube.tv"
 BOARD_PKG = "com.guptamanas8.sketchboard"
 
@@ -466,6 +469,9 @@ class Handler(BaseHTTPRequestHandler):
     def is_local(self):
         return self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
 
+    def is_tv(self):
+        return self.client_address[0] == SERIAL.rsplit(":", 1)[0]
+
     def send(self, code, body, ctype="application/json"):
         data = body if isinstance(body, bytes) else (
             json.dumps(body) if ctype == "application/json" else body).encode()
@@ -497,6 +503,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlparse(self.path).path
         query = parse_qs(urlparse(self.path).query)
+        if path == "/desk" or path.startswith(("/desk/", "/api/desk/")) or (
+                path == "/board" and query.get("view") == ["desk"]):
+            return self.desk_get(path, query)
         if path == "/board":
             return self.page("game_tv.html" if query.get("view") == ["game"] else "board.html")
         if path == "/play":
@@ -555,7 +564,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
-        from_tv = self.client_address[0] == SERIAL.rsplit(":", 1)[0]
+        if path.startswith("/api/desk/"):
+            return self.desk_post(path[len("/api/desk/"):], parse_qs(urlparse(self.path).query))
+        from_tv = self.is_tv()
         if not self.is_local() and path not in PLAYER_POSTS and not (from_tv and path in TV_POSTS):
             self.close_connection = True   # its body is left unread, so don't reuse this connection
             return self.send(403, {"error": "only the phone running the server can control the TV"})
@@ -643,6 +654,138 @@ class Handler(BaseHTTPRequestHandler):
             SKETCH.set_note(str(b.get("note", ""))[:120])
             return {"ok": True}
         return None
+
+    # ---- desktop page: the TV shows it, this phone is its mouse and keyboard. It can hold private writing,
+    # so unlike the board and the games nobody else on the network can see it.
+    def desk_get(self, path, query):
+        if not self.is_local() and not self.is_tv():
+            return self.send(403, {"error": "only the TV and the phone running the server can open this"})
+        arg = lambda k: (query.get(k) or [""])[0]
+        if path == "/board":
+            return self.page("desk_tv.html")
+        if path == "/desk/tv.js":
+            with open(os.path.join(HERE, "web", "desk_tv.js"), "rb") as f:
+                return self.send(200, f.read(), "text/javascript")
+        if path == "/desk/app.html":
+            if not os.path.exists(DESK.app):
+                return self.send(404, "No page added yet", "text/plain")
+            return self.send(200, DESK.app_html(), "text/html")
+        if path == "/api/desk/events":
+            return self.desk_events("phone" if arg("who") == "phone" else "tv")
+        if path == "/api/desk/info":
+            return self.send(200, DESK.info())
+        if path == "/api/desk/backup":
+            return self.send(200, DESK.backup())
+        try:
+            if path == "/api/desk/blob":
+                return self.send_raw(DESK.blob(arg("id")))
+            if path == "/api/desk/file":
+                return self.send_raw(DESK.outbox(arg("id")))
+        except ValueError as e:
+            return self.send(400, {"error": str(e)})
+        if path.startswith("/desk/download/") and self.is_local():
+            name = unquote(path[len("/desk/download/"):])
+            return self.send_raw(DESK.download(name), name)
+        self.send(404, {"error": "not found"})
+
+    def send_raw(self, fn, name=None):
+        try:
+            f = open(fn, "rb")
+        except OSError:
+            return self.send(404, {"error": "not found"})
+        with f:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(os.fstat(f.fileno()).st_size))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            if name:
+                self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(name, safe=""))
+            self.end_headers()
+            shutil.copyfileobj(f, self.wfile, 1 << 16)
+
+    def desk_events(self, who):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.close_connection = True
+        self.end_headers()
+
+        def write(ev):
+            self.wfile.write(b": keepalive\n\n" if ev is None else f"data: {json.dumps(ev)}\n\n".encode())
+            self.wfile.flush()
+        try:
+            DESK.stream(who, write)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+
+    def body_to_file(self, limit):
+        """Save the request body straight to disk (photos and PDFs would be heavy in memory)."""
+        left = int(self.headers.get("Content-Length") or 0)
+        if not 0 <= left <= limit:
+            raise ValueError(f"That file is too big (the limit is {limit >> 20} MB).")
+        fn = os.path.join(DESK.dir("tmp"), uuid.uuid4().hex)
+        with open(fn, "wb") as f:
+            while left:
+                chunk = self.rfile.read(min(left, 1 << 16))
+                if not chunk:
+                    break
+                f.write(chunk)
+                left -= len(chunk)
+        if left:
+            os.remove(fn)
+            raise ValueError("The upload was cut off. Try again.")
+        return fn
+
+    def desk_post(self, action, query):
+        origin = self.headers.get("Origin")
+        same_site = not origin or urlparse(origin).netloc == self.headers.get("Host")
+        tv_may = action in ("state", "backup", "blob", "download")
+        if not same_site or not (self.is_local() or (tv_may and self.is_tv())):
+            self.close_connection = True
+            return self.send(403, {"error": "only the phone running the server can do this"})
+        arg = lambda k: (query.get(k) or [""])[0]
+        tmp = None
+        try:
+            if action in ("input", "state", "open"):
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > 1000000:
+                    raise ValueError("too much text at once")
+                b = json.loads(self.rfile.read(n) or b"{}")
+                if action == "open":
+                    if not os.path.exists(DESK.app):
+                        raise ValueError("Add the page first.")
+                    out = show_on_tv("desk")
+                    return self.send(200 if out["ok"] else 502, out)
+                DESK.send("tv" if action == "input" else "phone", b)
+                return self.send(200, {"ok": True, "tv": bool(DESK.subs["tv"])})
+            if action not in ("app", "backup", "blob", "file", "download"):
+                self.close_connection = True
+                return self.send(404, {"error": "not found"})
+            tmp = self.body_to_file((60 if action in ("app", "backup") else 300) << 20)
+            out = {"ok": True}
+            if action == "app":
+                DESK.check_app(tmp)
+                os.replace(tmp, DESK.app)
+                out["name"] = DESK.title()
+                DESK.send("tv", {"t": "reload"})
+            elif action == "backup":
+                DESK.save_backup(tmp)
+            elif action == "blob":
+                os.replace(tmp, DESK.blob(arg("id")))
+            elif action == "file":
+                out["id"] = DESK.add_file(tmp)
+            elif action == "download":
+                out["name"] = DESK.add_download(tmp, arg("name"))
+                DESK.send("phone", {"t": "download", "name": out["name"]})
+            self.send(200, out)
+        except (ValueError, TypeError, KeyError, AttributeError) as e:
+            self.close_connection = True
+            self.send(400, {"ok": False, "error": str(e)})
+        finally:
+            if tmp and os.path.exists(tmp):
+                os.remove(tmp)
 
     def game_route(self, action, b):
         t = b.get("t")

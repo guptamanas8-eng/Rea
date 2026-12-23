@@ -111,6 +111,12 @@ Open **http://127.0.0.1:8765** in the phone's browser and use **Add to Home scre
 - **Put it on the home screen:** Google TV doesn't let other apps add rows to its home screen, so the closest is the
   favourites row: go to **Apps**, highlight **Sketch Board**, **hold OK** → **Add to favourites**, then hold OK on it
   again → **Move** it to the front.
+- **Desktop tab:** puts a desktop web page (one self-contained `.html` file, such as Lamplight) full screen on the TV and
+  turns the phone into its mouse and keyboard. Choose the file once, tap **Open on TV**, then slide on the pad to move
+  the cursor, tap to click, use two fingers to scroll, and type in the box. File choosing, downloads and copying happen
+  on the phone. The page stays in `state/desk/` (not in this repo), only the TV and this phone can open it, and what you
+  save in it is copied to `state/desk/` so it survives a change of IP address. The TV app also adds a **Lamplight** icon
+  that opens it directly while the remote is running.
 - Only the phone running the server can press keys or draw. Other devices on your Wi-Fi can view the board but get
   "403" for everything else. The drawing is saved in `state/sketch.json` and comes back after a restart.
 - The phone's IP can change when it reconnects to Wi-Fi; tap **Show board on TV** again if the board says it can't

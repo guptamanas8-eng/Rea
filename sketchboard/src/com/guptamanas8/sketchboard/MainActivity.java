@@ -23,9 +23,11 @@ import android.webkit.WebViewClient;
 public class MainActivity extends Activity {
     private static final String PREFS = "board";
     private static final String KEY_URL = "url";
+    private static final String KEY_HOST = "host"; // the phone's latest http://address:port
 
     private WebView web;
     private String boardUrl;
+    private String title = "Sketch Board";
     private final Handler retry = new Handler(Looper.getMainLooper());
 
     @Override
@@ -66,16 +68,32 @@ public class MainActivity extends Activity {
     private void handle(Intent intent) {
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         String sent = intent == null ? null : intent.getStringExtra(KEY_URL);
+        boolean desk = intent != null && intent.getComponent() != null
+                && intent.getComponent().getClassName().endsWith(".Lamplight");
         if (isBoardUrl(sent)) {
-            prefs.edit().putString(KEY_URL, sent).apply();
+            desk = "desk".equals(Uri.parse(sent).getQueryParameter("view"));
+            SharedPreferences.Editor e = prefs.edit().putString(KEY_HOST, base(sent));
+            if (!desk) e.putString(KEY_URL, sent); // so the Sketch Board icon never opens the desktop page
+            e.apply();
         }
-        boardUrl = prefs.getString(KEY_URL, null);
+        String last = prefs.getString(KEY_URL, null);
+        String host = prefs.getString(KEY_HOST, last == null ? null : base(last));
+        title = desk ? "Lamplight" : "Sketch Board";
+        if (desk) boardUrl = host == null ? null : host + "/board?view=desk";
+        else boardUrl = last != null && host != null ? host + last.substring(base(last).length())
+                : host == null ? null : host + "/board";
         load();
+    }
+
+    private static String base(String url) {
+        Uri u = Uri.parse(url);
+        return "http://" + u.getEncodedAuthority();
     }
 
     private void load() {
         if (boardUrl == null) {
-            showHelp("Open the TV remote on your phone, go to Sketch and tap \"Show board on TV\".");
+            showHelp("Open the TV remote on your phone, go to " + ("Lamplight".equals(title)
+                    ? "Desktop and tap \"Open on TV\"." : "Sketch and tap \"Show board on TV\"."));
         } else {
             web.loadUrl(boardUrl);
         }
@@ -94,7 +112,7 @@ public class MainActivity extends Activity {
     private void showHelp(String message) {
         String html = "<html><body style='margin:0;height:100vh;display:flex;align-items:center;justify-content:center;"
                 + "background:#14161a;color:#eef1f5;font:4vh system-ui,sans-serif;text-align:center;padding:0 10vw'>"
-                + "<div><div style='font-size:7vh;font-weight:700;margin-bottom:3vh'>Sketch Board</div>"
+                + "<div><div style='font-size:7vh;font-weight:700;margin-bottom:3vh'>" + title + "</div>"
                 + android.text.TextUtils.htmlEncode(message) + "</div></body></html>";
         web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
     }

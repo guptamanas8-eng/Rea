@@ -24,5 +24,19 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- a second icon that opens the desktop page from the phone's Desktop tab -->
+        <activity-alias
+            android:name=".Lamplight"
+            android:targetActivity=".MainActivity"
+            android:exported="true"
+            android:label="Lamplight"
+            android:icon="@drawable/lamplight_icon"
+            android:banner="@drawable/lamplight_banner">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
     </application>
 </manifest>
