@@ -256,9 +256,10 @@
       <button class="k" data-dk="ArrowDown">▼</button><button class="k" data-dk="ArrowRight">▶</button><button class="k" data-dk="Backspace">⌫</button><button class="k" data-dk="Enter">⏎</button>
     </div>
     <div class="setting">Cursor speed <select id="deskSpeed"><option value="1">Slow</option><option value="1.7" selected>Normal</option><option value="2.6">Fast</option></select></div>
-    <div class="setting">Picture <select id="deskSharp"><option value="1">Sharp</option><option value="0">Smoother (for a slow TV)</option></select></div>
+    <div class="setting">Picture <select id="deskSharp"><option value="0">Fast</option><option value="1">Full quality (powerful TVs only)</option></select></div>
     <div class="row"><button class="k" id="deskReload">Reload page</button><button class="k" id="deskSwap">Replace the .html file</button></div>
     <p class="hint" id="deskSaved"></p>
+    <p class="hint" id="deskSpeedInfo"></p>
   </div>
   <input id="deskFile" type="file" accept=".html,.htm,text/html" hidden>
 </section>
@@ -596,6 +597,7 @@ async function sendFiles(files, card) {
 function deskEvent(ev) {
   if (ev.t === 'focus') { dt.classList.toggle('want', ev.text); if (document.activeElement === dt) clearType(); }
   if (ev.t === 'ready') { $('#deskSharp').value = ev.sharp ? '1' : '0'; status('Ready on the TV'); }
+  if (ev.t === 'speed') $('#deskSpeedInfo').textContent = `TV speed: ${ev.ms} ms per picture` + (ev.gpu ? ` · ${ev.gpu}` : '');
   if (ev.t === 'error') status(ev.msg, true);
   if (ev.t === 'saved') status('Saved on this phone again');
   if (ev.t === 'pick') {

@@ -16,6 +16,10 @@ import threading
 import time
 import uuid
 
+# Lamplight keeps its 3D renderer private. This hands it to the TV page so a weak TV can draw less often and at a
+# lower resolution. It changes only what is sent to the TV; without this exact text nothing is changed.
+LIGHTEN = (b"window.__lamplight={hold:!1,",
+           b"window.__lamplight={hold:!1,gl:Aa,scene:Ra,res(v){ud=v;eo=0;Cd()},")
 HOOK = b"<script>parent.deskHook&&parent.deskHook(window)</script>"
 
 
@@ -58,6 +62,8 @@ class Desk:
             data = f.read()
         m = re.search(rb"<head[^>]*>", data[:65536], re.I) or re.search(rb"<html[^>]*>", data[:65536], re.I)
         at = m.end() if m else 0
+        if data.count(LIGHTEN[0]) == 1:
+            data = data.replace(*LIGHTEN)
         return data[:at] + HOOK + data[at:]
 
     def info(self):

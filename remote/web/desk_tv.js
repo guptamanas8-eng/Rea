@@ -4,7 +4,8 @@
 'use strict';
 const $ = s => document.querySelector(s);
 const cur = $('#cur'), msg = $('#msg');
-const REV = 'tvdesk:rev', SHARP = 'tvdesk:sharp';
+const REV = 'tvdesk:rev', QUALITY = 'tvdesk:quality';
+const FULL = localStorage.getItem(QUALITY) === 'full';
 let frame = null, W = null, D = null;              // the page's window and document
 const say = (t, ms) => { msg.textContent = t || ''; clearTimeout(say.t); if (ms) say.t = setTimeout(() => msg.textContent = '', ms); };
 const tell = ev => fetch('/api/desk/state', { method: 'POST', body: JSON.stringify(ev) }).catch(() => {});
@@ -126,7 +127,11 @@ window.deskHook = w => {
     touch();
   });
   after(w.IDBFactory.prototype, 'open', a => dbNames.add(a[0]));
-  if (localStorage.getItem(SHARP) === '0') Object.defineProperty(w, 'devicePixelRatio', { get: () => 1 });
+  if (!FULL) {
+    Object.defineProperty(w, 'devicePixelRatio', { get: () => 1 });
+    const gc = w.HTMLCanvasElement.prototype.getContext;
+    w.HTMLCanvasElement.prototype.getContext = function (t, o) { return gc.call(this, t, /webgl/.test(t) ? { ...o, antialias: false } : o); };
+  }
   const pick = w.HTMLInputElement.prototype.click;
   w.HTMLInputElement.prototype.click = function () { this.type === 'file' ? askFiles(this) : pick.call(this); };
   const go = w.HTMLAnchorElement.prototype.click;
@@ -161,7 +166,7 @@ async function takeFiles(list) {
     }
     input.files = dt.files;
     for (const t of ['input', 'change']) input.dispatchEvent(new W.Event(t, { bubbles: true }));
-    say('');
+    say(''); light.wake(2500);
   } catch (e) { say('The files didn’t arrive. Try again.', 5000); }
 }
 async function download(a) {
@@ -208,18 +213,23 @@ function look() {
   }
   cur.dataset.k = k;
 }
-function moveNow() {
-  if (!moved) return;
-  moved = false;
+let told = 0;
+function moveNow(must) {
+  // the cursor itself glides every frame; the page only needs to hear about it now and then (3D pages do heavy work each time)
+  const now = performance.now();
+  if (!moved || (!must && !FULL && !pressed && now - told < 110)) return;
+  moved = false; told = now;
   setOver(hit());
   if (over) { fire('pointermove', pressed || over); fire('mousemove', pressed || over); }
-  mx = my = 0; look();
+  mx = my = 0; look(); light.moved();
 }
-function tick() {
+let lastTick = 0;
+function tick(now) {
   requestAnimationFrame(tick);
+  const k = 1 - Math.exp(-Math.min(200, now - lastTick) / 18); lastTick = now;   // same glide at any frame rate
+  sx += (x - sx) * k; sy += (y - sy) * k;
+  if (tick.x !== sx || tick.y !== sy) cur.style.transform = `translate(${tick.x = sx}px,${tick.y = sy}px)`;
   moveNow();
-  sx += (x - sx) * .55; sy += (y - sy) * .55;
-  cur.style.transform = `translate(${sx}px,${sy}px)`;
 }
 function move(dx, dy) {
   const s = innerWidth / 960, nx = Math.max(0, Math.min(innerWidth - 1, x + dx * s)), ny = Math.max(0, Math.min(innerHeight - 1, y + dy * s));
@@ -239,7 +249,7 @@ function placeCaret(el) {
   if (p && p.offsetNode === el) el.setSelectionRange(p.offset, p.offset);
 }
 function down(button = 0) {
-  moved = true; moveNow();
+  moved = true; moveNow(true);
   cur.classList.add('down'); cur.style.opacity = 1;
   const el = over; if (!el) return;
   if (!el.closest('#menu')) closeMenu();
@@ -248,7 +258,7 @@ function down(button = 0) {
   if (ok && ok2 && el.ownerDocument === D) { focusAt(el); placeCaret(el); }
 }
 function up(button = 0) {
-  moveNow(); cur.classList.remove('down');
+  moveNow(true); cur.classList.remove('down');
   const from = pressed; pressed = null; buttons = 0;
   if (!over || !from) return;
   fire('pointerup', over, { button }); fire('mouseup', over, { button });
@@ -261,7 +271,7 @@ function up(button = 0) {
   const go = fire('click', el, { detail: lastClick.n });
   if (lastClick.n === 2) fire('dblclick', el, { detail: 2 });
   const sel = el.closest('select'); if (go && sel && !sel.disabled) openMenu(sel);
-  report();
+  report(); light.wake(1500);
 }
 function scroll(dx, dy) {
   setOver(hit()); if (!over) return;
@@ -348,6 +358,7 @@ function arrow(el, k, extend) {
 function press(k, o = {}) {
   if (!D) return;
   if (k === 'Escape' && menuFor) return closeMenu();
+  light.wake(k === 'Enter' ? 900 : k === 'Escape' ? 1500 : 350);
   const at = () => D.activeElement || D.body;
   const go = key('keydown', at(), k, o), el = at();     // the page may move focus on keydown; typing then lands there
   if (go && !o.ctrlKey) {
@@ -383,6 +394,60 @@ function report() {
   if (s !== lastReport) { lastReport = s; tell({ t: 'focus', text: !!s }); }
 }
 
+// ---------------------------------------------------------------- light drawing for weak TVs
+/* Lamplight redraws its whole 3D desk 60 times a second. Here it is drawn only while something is happening: at a low
+   resolution while things move, then once, sharply and with fresh shadows, when they settle. */
+const light = {
+  on: false, until: 0, low: .6, sharp: true, busy: false, ms: 0, n: 0,
+  async start() {
+    for (let i = 0; i < 1200 && !(W.__lamplight && D.body.classList.contains('ready')); i++) await wait(50);
+    const L = this.L = W.__lamplight;
+    if (!L || !L.gl || !L.res || !L.tick) return;      // some other page: leave it alone
+    L.hold = true; this.on = true;
+    L.gl.shadowMap.autoUpdate = false; L.gl.shadowMap.needsUpdate = true;
+    L.scene.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) if (m.clearcoat) m.clearcoat = 0; });
+    this.wake(1200);
+  },
+  wake(ms) { if (!this.on) return; this.until = Math.max(this.until, performance.now() + ms); if (!this.busy) this.run(); },
+  moved() {
+    if (!this.on || !over || over.id !== 'stage') return;
+    const s = this.L.S, book = s.mode === 'shelf' ? cur.dataset.k + D.getElementById('tip').textContent : '';
+    if ((s.dark && s.mode !== 'type') || book !== this.book) this.wake(400);     // the torch, or a book sliding out
+    this.book = book;
+  },
+  async run() {
+    this.busy = true;
+    const next = () => new Promise(r => requestAnimationFrame(r));
+    let last = performance.now() - 33;
+    try {
+      for (;;) {
+        const now = performance.now(), more = now < this.until || this.L.S.feeding;
+        if (!more) {
+          if (now < this.until + 700) { await wait(60); last = performance.now() - 33; continue; }    // still typing? stay light
+          this.L.gl.shadowMap.needsUpdate = true; this.L.res(1.25); this.sharp = true;
+          await this.L.tick(1 / 30); break;
+        }
+        if (this.sharp) { this.sharp = false; this.L.res(this.low); }
+        if (now - (this.shade || 0) > 1000) { this.shade = now; this.L.gl.shadowMap.needsUpdate = true; }   // shadows trail a little; that's cheap
+        await this.L.tick(Math.max(1, Math.min(12, Math.round((now - last) * .03))) / 30);     // catch up in time, draw once
+        last = now; await next(); await next();
+        const took = performance.now() - now; this.ms = this.ms ? this.ms * .8 + took * .2 : took;
+        if (++this.n % 12 === 0) {
+          const want = this.ms > 110 ? Math.max(.4, this.low - .1) : this.ms < 40 ? Math.min(1, this.low + .1) : this.low;
+          if (want !== this.low) { this.low = want; this.L.res(want); }
+          if (this.n % 48 === 12) this.tell();
+        }
+      }
+    } catch (e) { console.error(e); this.on = false; this.L.hold = false; }
+    this.busy = false;
+    if (this.on && performance.now() < this.until) this.run();
+  },
+  tell() {
+    const g = this.L.gl.getContext(), x = g.getExtension('WEBGL_debug_renderer_info');
+    tell({ t: 'speed', ms: Math.round(this.ms), gpu: x ? String(g.getParameter(x.UNMASKED_RENDERER_WEBGL)).slice(0, 80) : '' });
+  },
+};
+
 // ---------------------------------------------------------------- start
 function handle(ev) {
   switch (ev.t) {
@@ -395,7 +460,7 @@ function handle(ev) {
     case 'text': for (const c of String(ev.s)) keys.push([c === '\n' ? 'Enter' : c, {}]); type(); break;
     case 'key': for (let i = 0; i < Math.min(500, ev.n || 1); i++) keys.push([String(ev.k), { ctrlKey: !!ev.ctrl }]); type(); break;
     case 'files': takeFiles(ev.files); break;
-    case 'sharp': localStorage.setItem(SHARP, ev.on ? '1' : '0'); restart(); break;
+    case 'sharp': localStorage.setItem(QUALITY, ev.on ? 'full' : 'fast'); restart(); break;
     case 'reload': restart(); break;
   }
 }
@@ -411,7 +476,7 @@ async function open() {
     W = frame.contentWindow; D = W.document; W.focus();
     for (const s of D.styleSheets) try { copyHover(s.cssRules, s); } catch (e) {}
     D.addEventListener('focusin', () => setTimeout(report)); D.addEventListener('focusout', () => setTimeout(report));
-    say(''); tell({ t: 'ready', sharp: localStorage.getItem(SHARP) !== '0' });
+    say(''); tell({ t: 'ready', sharp: FULL }); if (!FULL) light.start();
     moved = true;
     if (dirty) touch();
   };
@@ -424,4 +489,4 @@ const es = new EventSource('/api/desk/events');
 es.onmessage = m => { const v = JSON.parse(m.data); (v.e || [v]).forEach(ev => { try { handle(ev); } catch (e) { console.error(e); } }); };
 es.onerror = () => say('Lost contact with the phone. Reconnecting…');
 es.onopen = () => { if (/^Lost/.test(msg.textContent)) say(''); };
-tick(); open();
+requestAnimationFrame(tick); open();
